@@ -7,7 +7,7 @@ export default {
   async render(root) {
     el = root;
     const emp = empresaAtual();
-    el.innerHTML = `<div class="bar"><div><h2>Configurações</h2><p class="sub">${esc(emp?.nome || '')}</p></div></div>
+    el.innerHTML = `<div class="bar"><div><h2>Configurações</h2><p class="sub">${esc(emp?.nome || '')}</p></div>${isAdmin() ? `<div class="bar-r"><a class="btn" href="#/roots">${icon('editar')}Editar telas (root personalizado)</a></div>` : ''}</div>
       <div class="panel"><div class="panel-h"><div><h3>WhatsApp</h3><p>Conexão com a API oficial do WhatsApp (Meta).</p></div></div><div id="cfWa"><div class="empty">Carregando…</div></div></div>
       <div id="cfAuto"></div>
       <div class="panel"><div class="panel-h"><div><h3>Áreas da empresa</h3><p>Para encaminhar atendimentos entre setores (ex.: Vendas para Assistência).</p></div><button class="btn sm" id="cfNovaArea">${icon('mais2')}Nova área</button></div><div id="cfAreas"></div></div>

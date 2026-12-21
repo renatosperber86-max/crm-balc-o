@@ -4,6 +4,7 @@ import {
   S, $, $$, esc, q, rpc, buscarTudo, toast, falhou, msgErro, icon, avatarPessoa, PAPEL_NOME, PRESENCA, isAdmin, lider,
   menu, pop, fecharPop, emitir, ouvir, bip, fmtQuando, abrir, rodape, fechar, uid, nomeSeguro, ordPessoa,
 } from './core.js';
+import { rootCarregar, atualizarBarra } from './root.js';
 
 /* ---------- telas do sistema ---------- */
 export const TELAS = [
@@ -22,6 +23,7 @@ export const TELAS = [
   { id: 'logins', nome: 'Equipe e logins', grupo: 'conta', ic: 'logins', quem: lider, dica: 'Crie e gerencie os logins da equipe.' },
   { id: 'etiquetas', nome: 'Etiquetas', grupo: 'conta', ic: 'etiquetas', dica: 'As etiquetas que organizam os contatos, como "preço alto" ou "orçamento".' },
   { id: 'config', nome: 'Configurações', grupo: 'conta', ic: 'config', quem: lider, dica: 'Áreas da empresa, tempo de resposta esperado e a conexão com o WhatsApp.' },
+  { id: 'roots', nome: 'Root personalizado', grupo: 'conta', ic: 'editar', quem: isAdmin, semEmpresa: true, dica: 'Edite as telas: esconda, mude de lugar ou deixe flutuando qualquer botão, e escolha qual versão cada loja usa.' },
   { id: 'empresas', nome: 'Empresas', grupo: 'conta', ic: 'empresas', quem: isAdmin, semEmpresa: true, dica: 'As empresas clientes do sistema.' },
   { id: 'suporte', nome: 'Suporte', grupo: 'conta', ic: 'suporte', semEmpresa: true, dica: 'Abra um chamado quando algo não funcionar ou tiver dúvida.' },
   { id: 'perfil', nome: 'Meu perfil', grupo: null, ic: 'perfil', semEmpresa: true },
@@ -172,6 +174,7 @@ export async function carregarBase() {
   }
   S.rapidas = await buscarTudo('mensagens_rapidas', (x) => x.eq('user_id', S.me.id), '*', 'atalho').catch(() => []);
   desenharMenu();
+  rootCarregar();
   ligarTempoReal();
   atualizarNotificacoes();
   contarChat();
@@ -267,6 +270,7 @@ async function abrirTela(id, arg, forcar) {
     if (atual.id !== id) return;
     atual.mod = mod;
     await mod.render(el, arg);
+    atualizarBarra();
   } catch (e) { console.error(e); el.innerHTML = `<div class="empty">Não foi possível abrir esta tela: ${esc(msgErro(e))}</div>`; }
 }
 export const telaAtual = () => atual.id;
