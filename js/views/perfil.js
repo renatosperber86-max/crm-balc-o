@@ -1,6 +1,9 @@
 // Meu perfil: dados, senha, verificação em duas etapas e preferências
 import { S, $, esc, q, abrir, rodape, toast, falhou, msgErro, icon, avatarPessoa, PAPEL_NOME, PRESENCA, fechar } from '../core.js';
-import { salvarPerfil, trocarFoto, aplicarTema, preferenciasMenu, tour } from '../app.js';
+import { salvarPerfil, trocarFoto, aplicarTema, aplicarCorMsg, corValida, TEMAS, preferenciasMenu, tour } from '../app.js';
+
+// cores prontas para a letra das mensagens ('' = padrão do tema)
+const CORES_MSG = [['#111111', 'Preto'], ['#ffffff', 'Branco'], ['#1d4ed8', 'Azul'], ['#15803d', 'Verde'], ['#be185d', 'Rosa'], ['#6d28d9', 'Roxo'], ['#b91c1c', 'Vermelho'], ['#9a5b13', 'Marrom']];
 
 let el;
 export default {
@@ -32,7 +35,11 @@ function desenhar() {
     <div class="panel"><div class="panel-h"><div><h3>Preferências</h3><p>Valem só para o seu login.</p></div></div>
       <div class="list">
         <div class="row"><div class="main-c"><div class="t">Status</div></div><div class="seg" id="pfPres">${Object.entries(PRESENCA).map(([k, v]) => `<button type="button" data-v="${k}" aria-pressed="${me.presenca === k}">${v}</button>`).join('')}</div></div>
-        <div class="row"><div class="main-c"><div class="t">Tema</div></div><div class="seg" id="pfTema">${[['claro', 'Claro'], ['escuro', 'Escuro'], ['auto', 'Automático']].map(([k, v]) => `<button type="button" data-v="${k}" aria-pressed="${(pr.tema || 'auto') === k}">${v}</button>`).join('')}</div></div>
+        <div class="row" style="flex-wrap:wrap"><div class="main-c" style="flex-basis:100%"><div class="t">Tema</div><div class="s">As cores do sistema. Automático segue o celular ou computador (claro de dia, escuro se o aparelho estiver no modo escuro).</div></div><div class="temas" id="pfTema">${TEMAS.map(([k, v, a, b]) => `<button type="button" class="tema-op" data-v="${k}" aria-pressed="${(pr.tema || 'auto') === k}" style="--a:${a};--b:${b}"><i></i>${v}</button>`).join('')}</div></div>
+        <div class="row" style="flex-wrap:wrap"><div class="main-c" style="flex-basis:100%"><div class="t">Cor da letra das mensagens</div><div class="s">Muda a cor do texto das conversas no chat e no chat da equipe. Só você vê.</div></div>
+          <div style="flex-basis:100%"><div class="cores" id="pfCor">${corBotoes(corValida(pr.cor_msg))}</div>
+          <div class="cor-previa" aria-hidden="true"><div class="bb in"><div class="tx">Oi! Vocês têm esse modelo na cor azul?</div></div><div class="bb out"><div class="tx">Temos sim! Vou te mandar a foto.</div></div></div>
+          <p class="hint" id="pfCorAviso" hidden>Essa cor fica difícil de ler neste tema. Experimente outra ou troque o tema.</p></div></div>
         <div class="row"><div class="main-c"><div class="t">Som de notificação</div></div><label class="toggle"><input type="checkbox" id="pfSom" ${pr.som === false ? '' : 'checked'} aria-label="Som de notificação"><span></span></label></div>
         <div class="row"><div class="main-c"><div class="t">Avisos do navegador</div><div class="s">Mostra um aviso fora do sistema quando chega mensagem.</div></div><button type="button" class="btn sm" id="pfNotif">${'Notification' in window && Notification.permission === 'granted' ? 'Ativados' : 'Ativar'}</button></div>
         <div class="row"><div class="main-c"><div class="t">Menu lateral</div><div class="s">Mude a ordem e esconda o que não usa.</div></div><button type="button" class="btn sm" id="pfMenu">Organizar</button></div>
@@ -66,11 +73,34 @@ function desenhar() {
   };
   $('#pfPres').onclick = async (e) => { const b = e.target.closest('[data-v]'); if (!b) return; try { await salvarPerfil({ presenca: b.dataset.v }); desenhar(); } catch (er) { falhou(er); } };
   $('#pfTema').onclick = async (e) => { const b = e.target.closest('[data-v]'); if (!b) return; aplicarTema(b.dataset.v); try { await salvarPerfil({ prefs: { tema: b.dataset.v } }); desenhar(); } catch (er) { falhou(er); } };
+  const salvarCor = async (c) => { aplicarCorMsg(c); avisoCor(); try { await salvarPerfil({ prefs: { cor_msg: c } }); $('#pfCor').innerHTML = corBotoes(c); } catch (er) { falhou(er); } };
+  $('#pfCor').onclick = (e) => { const b = e.target.closest('[data-cor]'); if (b) salvarCor(b.dataset.cor); };
+  $('#pfCor').oninput = (e) => { if (e.target.type === 'color') aplicarCorMsg(e.target.value); avisoCor(); };
+  $('#pfCor').onchange = (e) => { if (e.target.type === 'color') salvarCor(corValida(e.target.value)); };
+  avisoCor();
   $('#pfSom').onchange = async (e) => { try { await salvarPerfil({ prefs: { som: e.target.checked } }); toast(e.target.checked ? 'Som ligado' : 'Som desligado'); } catch (er) { falhou(er); } };
   $('#pfNotif').onclick = async () => { if (!('Notification' in window)) return toast('Este navegador não mostra avisos.', true); const r = await Notification.requestPermission(); toast(r === 'granted' ? 'Avisos ativados' : 'O navegador bloqueou os avisos. Libere nas configurações do site.', r !== 'granted'); desenhar(); };
   $('#pfMenu').onclick = preferenciasMenu;
   $('#pfTour').onclick = tour;
   mfa();
+}
+
+function corBotoes(atual) {
+  const pronta = CORES_MSG.some(([c]) => c === atual);
+  return `<button type="button" class="cor-op padrao" data-cor="" aria-pressed="${!atual}">Padrão</button>`
+    + CORES_MSG.map(([c, n]) => `<button type="button" class="cor-op" data-cor="${c}" style="--c:${c}" aria-pressed="${atual === c}" aria-label="${n}" title="${n}"></button>`).join('')
+    + `<label class="cor-op cor-outra" aria-pressed="${!!atual && !pronta}" title="Escolher qualquer cor"${atual && !pronta ? ` style="border-color:${atual}"` : ''}>Outra cor<input type="color" value="${atual || '#333333'}" aria-label="Escolher outra cor"></label>`;
+}
+// avisa quando a cor escolhida quase some no fundo do balão (contraste abaixo de 3 para 1)
+function avisoCor() {
+  const av = $('#pfCorAviso'); if (!av) return;
+  const css = getComputedStyle(document.documentElement);
+  const cor = css.getPropertyValue('--msg-ink').trim();
+  if (!corValida(cor)) { av.hidden = true; return; }
+  const lum = (h) => { const n = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * n[0] + 0.7152 * n[1] + 0.0722 * n[2]; };
+  const fundos = ['--bubble-in', '--bubble-out'].map((v) => css.getPropertyValue(v).trim()).filter((f) => corValida(f));
+  const ruim = fundos.some((f) => { const a = lum(cor), b = lum(f); return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) < 3; });
+  av.hidden = !ruim;
 }
 
 async function mfa() {

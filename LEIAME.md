@@ -43,7 +43,7 @@ Essas regras ficam gravadas no próprio banco de dados. Mesmo que alguém tente 
 
 As automações (mensagens agendadas, avisos, retornos e rodízio) rodam a cada minuto pelo relógio do banco (extensões pg_cron e pg_net do Supabase). Se o relógio não puder ser ligado, elas rodam enquanto alguém estiver com o CRM aberto.
 
-- **Meu perfil**: foto, status (online, ocupado, offline), tema claro ou escuro, som, senha, verificação em duas etapas, organização do menu e tour guiado.
+- **Meu perfil**: foto, status (online, ocupado, offline), tema (automático, branco, escuro, rosa ou verde), cor da letra das mensagens, som, senha, verificação em duas etapas, organização do menu e tour guiado.
 
 ---
 

@@ -35,10 +35,19 @@ let canal = null;
 let naoLidas = 0;
 
 /* ---------- tema ---------- */
+// [chave, nome, cor do fundo, cor de destaque] — 'claro' aparece como "Branco" (a chave antiga continua valendo)
+export const TEMAS = [['auto', 'Automático', '#f1f4f3', '#152120'], ['claro', 'Branco', '#ffffff', '#0f6b5c'], ['escuro', 'Escuro', '#152120', '#3fbfa6'], ['rosa', 'Rosa', '#fbf0f4', '#c2185b'], ['verde', 'Verde', '#e3f1e9', '#1b7f43']];
 export function aplicarTema(t) {
-  const v = t === 'claro' || t === 'escuro' ? t : '';
+  const v = TEMAS.some(([k]) => k === t && k !== 'auto') ? t : '';
   if (v) document.documentElement.dataset.tema = v; else delete document.documentElement.dataset.tema;
   try { if (v) localStorage.setItem('crm-tema', v); else localStorage.removeItem('crm-tema'); } catch (e) {}
+}
+// cor da letra das mensagens: '' = padrão do tema
+export const corValida = (c) => (/^#[0-9a-f]{6}$/i.test(c || '') ? c : '');
+export function aplicarCorMsg(c) {
+  const v = corValida(c), st = document.documentElement.style;
+  if (v) st.setProperty('--msg-ink', v); else st.removeProperty('--msg-ink');
+  try { if (v) localStorage.setItem('crm-cor-msg', v); else localStorage.removeItem('crm-cor-msg'); } catch (e) {}
 }
 
 /* ---------- inicialização e login ---------- */
@@ -129,7 +138,7 @@ async function entrar(id) {
   if (!me.ativo) { aviso('Este login foi desativado. Fale com seu gerente.'); return; }
   if (me.papel === 'pendente') { aviso('Seu login ainda não tem um papel definido. Fale com o administrador.'); return; }
   S.me = me; me.prefs = me.prefs || {};
-  aplicarTema(me.prefs.tema);
+  aplicarTema(me.prefs.tema); aplicarCorMsg(me.prefs.cor_msg);
   try { localStorage.setItem('crm-sessao-dias', String(me.prefs.sessao_dias || 7)); } catch (e) {}
   mostrar('app');
   try { const m = localStorage.getItem('crm-menu-mini') === '1'; $('#app').classList.toggle('mini', m && innerWidth > 900); } catch (e) {}
@@ -386,7 +395,7 @@ function painelEu(btn) {
     <div class="eu-sec"><span class="lbl">Foto</span><div style="display:flex;gap:6px"><button class="btn sm" data-mi="foto">Alterar</button>${me.foto_url ? '<button class="btn sm" data-mi="semfoto">Remover</button>' : ''}</div></div>
     <div class="eu-sec"><span class="lbl">Status</span><div class="seg">${Object.entries(PRESENCA).map(([k, v]) => `<button type="button" data-mi="pres:${k}" aria-pressed="${me.presenca === k}">${v}</button>`).join('')}</div></div>
     <div class="eu linha" style="padding:0;min-width:0"><span>Som de notificação</span><label class="toggle"><input type="checkbox" data-mi="som" ${pr.som === false ? '' : 'checked'} aria-label="Som de notificação"><span></span></label></div>
-    <div class="eu-sec"><span class="lbl">Tema</span><div class="seg">${[['claro', 'Claro'], ['escuro', 'Escuro'], ['auto', 'Automático']].map(([k, v]) => `<button type="button" data-mi="tema:${k}" aria-pressed="${tema === k}">${v}</button>`).join('')}</div></div>
+    <div class="eu-sec"><span class="lbl">Tema</span><div class="temas mini">${TEMAS.map(([k, v, a, b]) => `<button type="button" class="tema-op" data-mi="tema:${k}" aria-pressed="${tema === k}" style="--a:${a};--b:${b}"><i></i>${v}</button>`).join('')}</div></div>
     <div><hr style="border:0;border-top:1px solid var(--line-2);margin:0 0 6px">
       <button class="mi" data-mi="perfil">${icon('perfil')}<span>Meu perfil</span></button>
       <button class="mi" data-mi="menu">${icon('painel')}<span>Organizar o menu</span></button>
