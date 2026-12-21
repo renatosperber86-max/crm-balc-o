@@ -249,7 +249,7 @@ window.addEventListener('hashchange', rota);
 
 async function abrirTela(id, arg, forcar) {
   let t = telaPorId(id);
-  if (!t || !permitida(t)) { t = telaPorId('painel'); id = 'painel'; }
+  if (!t || !permitida(t)) { if (id && id !== 'painel') toast(t ? 'Você não tem acesso a essa tela.' : 'Essa página não existe. Abrimos o Painel.', true); t = telaPorId('painel'); id = 'painel'; }
   if (!forcar && atual.id === id && atual.mod?.mudarArg) { atual.mod.mudarArg(arg); return; }
   try { atual.mod?.sair?.(); } catch (e) {}
   const el = $('#view'); el.className = 'view-area'; el.innerHTML = '';
@@ -444,10 +444,10 @@ export function preferenciasMenu() {
 export function tour() {
   const passos = [
     { sel: null, t: 'Bem-vindo ao CRM Balcão', d: 'Um passeio rápido pelas telas. Você pode pular quando quiser e rever depois pelo botão de ajuda (?) lá em cima.' },
-    ...TELAS.filter((t) => t.grupo && permitida(t) && t.dica).map((t) => ({ sel: `.nav-a[data-tela="${t.id}"]`, t: t.nome, d: t.dica })),
-    { sel: '#rt', t: 'Tempo real', d: 'Quando aparece "Tempo real ativo", as telas se atualizam sozinhas quando chega mensagem ou muda alguma coisa.' },
-    { sel: '#btnNotif', t: 'Notificações', d: 'Aqui chegam os avisos: mensagem nova, conversa transferida para você, chamado respondido.' },
-    { sel: '#btnEu', t: 'Sua conta', d: 'Troque a foto, o status (online, ocupado), o tema claro ou escuro, o som e a senha.' },
+    // só as telas do dia a dia; o resto a pessoa descobre no menu
+    ...['chat', 'contatos', 'funil', 'lembretes', 'painel'].map(telaPorId).filter((t) => t && permitida(t) && t.dica)
+      .map((t) => ({ sel: `.nav-a[data-tela="${t.id}"]`, t: t.nome, d: t.dica })),
+    { sel: '#btnAjuda', t: 'Ajuda', d: 'As outras telas estão no menu. Para ver este passeio de novo, clique aqui.' },
   ];
   let i = 0;
   const box = $('#tour'); box.hidden = false;

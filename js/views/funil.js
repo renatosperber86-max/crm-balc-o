@@ -8,12 +8,12 @@ const ETAPAS = [
   { id: 'ganho', nome: 'Fechado (ganho)', cor: 'var(--good)' }, { id: 'perdido', nome: 'Perdido', cor: 'var(--bad)' },
 ];
 const FECHADAS = ['ganho', 'perdido'];
-let el, negs = [], nomes = new Map(), pessoaF = '';
+let el, negs = [], nomes = new Map(), pessoaF = '', docs = new Map();
 
 export default {
   async render(root) {
     el = root;
-    el.innerHTML = `<div class="bar"><div><h2>Funil de vendas</h2><p class="sub">Os negócios em andamento, do primeiro contato ao fechamento.</p></div>
+    el.innerHTML = `<div class="bar"><div><h2>Funil de vendas</h2><p class="sub">Os negócios em andamento, do primeiro contato ao fechamento. Orçamentos e pedidos movem o negócio sozinhos: orçamento enviado vai para Proposta, pedido criado vai para Ganho.</p></div>
       <div class="bar-r">${lider() ? `<select id="fnP" aria-label="Pessoa"><option value="">Todos</option>${opcoesPessoas(pessoaF)}</select>` : ''}<button class="btn pri" id="fnNovo">${icon('mais2')}Novo negócio</button></div></div>
       <div class="board-wrap"><div class="board" id="board"><div class="empty">Carregando…</div></div></div>`;
     $('#fnNovo').onclick = () => form();
@@ -28,6 +28,17 @@ async function carregar() {
     negs = await buscarTudo('negocios', (x) => x.eq('empresa_id', S.empresaId));
     const ids = [...new Set(negs.map((n) => n.cliente_id).filter(Boolean))];
     nomes = new Map(ids.length ? (await q(S.sb.from('clientes').select('id,nome').in('id', ids.slice(0, 500)))).map((c) => [c.id, c.nome]) : []);
+    // orçamentos e pedidos ligados a cada negócio (venda ligada)
+    docs = new Map();
+    const nids = negs.filter((n) => !['perdido'].includes(n.etapa)).map((n) => n.id).slice(0, 300);
+    if (nids.length) {
+      const [orcs, peds] = await Promise.all([
+        q(S.sb.from('orcamentos').select('numero,status,negocio_id').in('negocio_id', nids)).catch(() => []),
+        q(S.sb.from('pedidos').select('numero,status,negocio_id').in('negocio_id', nids)).catch(() => []),
+      ]);
+      for (const o of orcs) docs.set(o.negocio_id, [...(docs.get(o.negocio_id) || []), `<a href="#/orcamentos">Orçamento ${o.numero}</a>${o.status === 'rascunho' ? ' (rascunho)' : ''}`]);
+      for (const p of peds) docs.set(p.negocio_id, [...(docs.get(p.negocio_id) || []), `<a href="#/pedidos">Pedido ${p.numero}</a>${p.status === 'cancelado' ? ' (cancelado)' : ''}`]);
+    }
     desenhar();
   } catch (e) { falhou(e); }
 }
@@ -39,6 +50,7 @@ function desenhar() {
     return `<div class="col" style="--stage:${et.cor}"><div class="col-h"><b>${et.nome}</b><span class="small muted">${ns.length} · ${brl(soma(ns))}</span></div>
       ${ns.length ? ns.map((n) => `<div class="card"><div class="t">${esc(n.titulo)}</div>
         <div class="meta"><span>${esc(nomes.get(n.cliente_id) || 'Sem cliente')}</span><b>${brl(n.valor)}</b></div>
+        ${docs.get(n.id) ? `<div class="meta small">${docs.get(n.id).join(' · ')}</div>` : ''}
         ${lider() ? `<div class="meta"><span>${esc(nomePessoa(n.responsavel_id))}</span></div>` : ''}
         <div class="meta"><select data-mv="${n.id}" aria-label="Mover etapa">${ETAPAS.map((e) => `<option value="${e.id}" ${e.id === n.etapa ? 'selected' : ''}>${e.nome}</option>`).join('')}</select>
         <button class="btn sm" data-ed="${n.id}">Editar</button></div></div>`).join('') : '<div class="small muted" style="padding:6px 4px">Vazio</div>'}</div>`;
@@ -51,7 +63,12 @@ async function mover(e) {
   try { await q(S.sb.from('negocios').update({ etapa: et, fechado_em }).eq('id', n.id)); Object.assign(n, { etapa: et, fechado_em }); toast('Movido para ' + ETAPAS.find((x) => x.id === et).nome); desenhar(); }
   catch (er) { falhou(er); desenhar(); }
 }
-function form(n, vals) {
+// Novo negócio já ligado a um cliente (usado pelo chat)
+export function novoNegocio(ctx = {}, onSalvo) {
+  if (ctx.cliente_id) nomes.set(ctx.cliente_id, ctx.nomeCliente || 'Contato');
+  form(null, { cliente_id: ctx.cliente_id || null, responsavel_id: ctx.responsavel_id || responsavelPadrao() }, onSalvo);
+}
+function form(n, vals, onSalvo) {
   const o = { ...(n || { etapa: 'novo', responsavel_id: responsavelPadrao(), cliente_id: null }), ...(vals || {}) };
   const id = n?.id;
   const f = abrir(`<h3>${id ? 'Editar negócio' : 'Novo negócio'}</h3>
@@ -67,11 +84,11 @@ function form(n, vals) {
     dados.fechado_em = FECHADAS.includes(d.etapa) ? (FECHADAS.includes(n?.etapa) && n?.fechado_em ? n.fechado_em : hoje()) : null;
     if (!id) dados.empresa_id = S.empresaId;
     if (id) await q(S.sb.from('negocios').update(dados).eq('id', id)); else await q(S.sb.from('negocios').insert(dados));
-    toast(id ? 'Negócio salvo' : 'Negócio criado'); carregar();
+    toast(id ? 'Negócio salvo' : 'Negócio criado'); if (el?.isConnected) carregar(); onSalvo?.();
   },
   async () => { await q(S.sb.from('negocios').delete().eq('id', id)); toast('Negócio excluído'); carregar(); });
   f.querySelector('#ngCli').onclick = () => {
     const v = Object.fromEntries(new FormData(f).entries());
-    escolherContato('Cliente do negócio', (c) => { nomes.set(c.id, c.nome); form(n, { ...v, cliente_id: c.id }); });
+    escolherContato('Cliente do negócio', (c) => { nomes.set(c.id, c.nome); form(n, { ...v, cliente_id: c.id }, onSalvo); });
   };
 }

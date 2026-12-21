@@ -1745,6 +1745,105 @@ exception when others then
 end $arq$;
 
 -- =====================================================================
+-- 6b. VENDA LIGADA E ENDEREÇO (dez/2026)
+--     O orçamento e o pedido andam junto com o negócio do funil:
+--     criar orçamento  -> o cliente aparece no funil (etapa "Contato")
+--     enviar orçamento -> o negócio vai para "Proposta" com o valor do orçamento
+--     criar pedido     -> o negócio vai para "Ganho" (venda fechada)
+--     cancelar pedido  -> o negócio vai para "Perdido"
+--     O funil só anda para a frente sozinho; voltar etapa é sempre à mão.
+-- =====================================================================
+alter table public.clientes add column if not exists endereco text default '';
+alter table public.negocios add column if not exists atualizado_em timestamptz not null default now();
+alter table public.orcamentos add column if not exists negocio_id uuid references public.negocios(id) on delete set null;
+alter table public.pedidos add column if not exists negocio_id uuid references public.negocios(id) on delete set null;
+create index if not exists orcamentos_negocio_idx on public.orcamentos(negocio_id);
+create index if not exists pedidos_negocio_idx on public.pedidos(negocio_id);
+
+-- posição de cada etapa, para o funil só andar para a frente sozinho
+create or replace function public.ordem_etapa(p text) returns int
+language sql immutable as $$
+  select case p when 'novo' then 1 when 'contato' then 2 when 'proposta' then 3 when 'negociando' then 4 when 'ganho' then 5 when 'perdido' then 5 else 0 end
+$$;
+
+-- negócio aberto do cliente (ou um novo, se não houver)
+create or replace function public.negocio_da_venda(p_empresa uuid, p_cliente uuid, p_resp uuid, p_titulo text, p_valor numeric, p_etapa text) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare nid uuid;
+begin
+  select id into nid from public.negocios
+    where empresa_id = p_empresa and cliente_id = p_cliente and etapa not in ('ganho','perdido')
+    order by criado_em desc limit 1;
+  if nid is null then
+    insert into public.negocios (empresa_id, responsavel_id, cliente_id, titulo, valor, etapa, fechado_em)
+    values (p_empresa, p_resp, p_cliente, coalesce(nullif(left(p_titulo, 200), ''), 'Venda'), coalesce(p_valor, 0), p_etapa,
+            case when p_etapa in ('ganho','perdido') then current_date end)
+    returning id into nid;
+  end if;
+  return nid;
+end $$;
+
+-- move o negócio para a etapa, se ela estiver mais à frente
+create or replace function public.avancar_negocio(p_negocio uuid, p_etapa text, p_valor numeric) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  update public.negocios set
+    etapa = case when public.ordem_etapa(p_etapa) > public.ordem_etapa(etapa) then p_etapa else etapa end,
+    valor = case when coalesce(p_valor, 0) > 0 then p_valor else valor end,
+    fechado_em = case when p_etapa in ('ganho','perdido') and public.ordem_etapa(p_etapa) > public.ordem_etapa(etapa) then current_date else fechado_em end
+  where id = p_negocio and etapa not in ('ganho','perdido');
+end $$;
+
+create or replace function public.orcamento_no_funil() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.cliente_id is null then return new; end if;
+  if new.negocio_id is null then
+    new.negocio_id := public.negocio_da_venda(new.empresa_id, new.cliente_id, new.responsavel_id,
+      coalesce(new.itens->0->>'descricao', 'Orçamento nº ' || new.numero), new.total, 'contato');
+  end if;
+  if new.status = 'enviado' then perform public.avancar_negocio(new.negocio_id, 'proposta', new.total);
+  elsif new.status = 'rascunho' then perform public.avancar_negocio(new.negocio_id, 'contato', new.total);
+  end if;
+  return new;
+end $$;
+drop trigger if exists venda_ligada on public.orcamentos;
+create trigger venda_ligada before insert or update of status, total, cliente_id on public.orcamentos
+  for each row execute function public.orcamento_no_funil();
+
+create or replace function public.pedido_no_funil() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.cliente_id is null then return new; end if;
+  if tg_op = 'INSERT' then
+    if new.negocio_id is null then
+      new.negocio_id := public.negocio_da_venda(new.empresa_id, new.cliente_id, new.responsavel_id, new.produto, new.total, 'ganho');
+    end if;
+    if new.status <> 'cancelado' then perform public.avancar_negocio(new.negocio_id, 'ganho', new.total); end if;
+  elsif new.status = 'cancelado' and old.status <> 'cancelado' and new.negocio_id is not null then
+    update public.negocios set etapa = 'perdido', fechado_em = current_date where id = new.negocio_id and etapa = 'ganho';
+  end if;
+  return new;
+end $$;
+drop trigger if exists venda_ligada on public.pedidos;
+create trigger venda_ligada before insert or update of status on public.pedidos
+  for each row execute function public.pedido_no_funil();
+
+-- negócio parado: guarda quando mudou por último
+create or replace function public.negocio_tocado() returns trigger
+language plpgsql as $$ begin new.atualizado_em := now(); return new; end $$;
+drop trigger if exists negocio_tocado on public.negocios;
+create trigger negocio_tocado before update on public.negocios for each row execute function public.negocio_tocado();
+
+do $$
+declare f text;
+begin
+  foreach f in array array['negocio_da_venda(uuid,uuid,uuid,text,numeric,text)','avancar_negocio(uuid,text,numeric)'] loop
+    execute format('revoke all on function public.%s from public, anon, authenticated', f);
+  end loop;
+end $$;
+
+-- =====================================================================
 -- 7. TEMPO REAL (as telas se atualizam sozinhas)
 -- =====================================================================
 do $$
