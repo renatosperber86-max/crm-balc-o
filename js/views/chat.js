@@ -47,7 +47,7 @@ export default {
 };
 
 /* ---------- lista ---------- */
-const SEL_CONV = '*, cliente:clientes(id,nome,telefone,whatsapp,bloqueado,responsavel_id,obs,email,instagram,empresa_cliente,ultima_interacao,criado_em)';
+const SEL_CONV = '*, cliente:clientes(*)';
 async function carregarLista(silencioso) {
   try {
     const [lista, etq, favs] = await Promise.all([
@@ -173,6 +173,7 @@ async function abrirConversa(id) {
   grudarNoFim($('#cvMsgs'));
   desenharCabecalho(); desenharComposer();
   await recarregarMsgs();
+  desenharPendencias();
   const c = conv(id); if (c?.nao_lidas > 0) marcarLida(c);
   if (C.det) abrirDetalhes();
 }
@@ -229,7 +230,8 @@ function desenharCabecalho() {
   if (!S.waConta) av.push('<div class="cv-aviso">O WhatsApp ainda não está conectado. As mensagens que você enviar ficam guardadas só aqui no CRM.</div>');
   else if (!c.janela_ate || new Date(c.janela_ate) < new Date()) av.push('<div class="cv-aviso">Passaram mais de 24 horas desde a última mensagem do cliente. Pelas regras do WhatsApp, agora só dá para enviar um modelo aprovado. <button class="btn sm" id="cvModelo">Enviar modelo</button></div>');
   if (k.bloqueado) av.push('<div class="cv-aviso fila">Este contato está bloqueado. As mensagens dele não entram no CRM.</div>');
-  $('#cvAvisos').innerHTML = av.join('') + '<div id="cvAgend"></div>';
+  $('#cvAvisos').innerHTML = av.join('') + `<div id="cvPend">${C.pendConv === c.id ? C.pendHtml || '' : ''}</div>` + '<div id="cvAgend"></div>';
+  ligarPendencias();
   desenharAgendadas();
   $('#cvModelo') && ($('#cvModelo').onclick = enviarModelo);
   // composer liberado?
@@ -321,6 +323,7 @@ function desenharComposer() {
       <button type="button" data-at="pedido">${icon('pedidos')}Pedido</button>
       <button type="button" data-at="negocio">${icon('funil')}Funil</button>
       <button type="button" data-at="lembrete">${icon('lembretes')}Lembrete</button>
+      <button type="button" data-at="regras">${icon('info')}Regras</button>
     </div>
     <div class="linha" id="cvLinha">
       <button class="icon-btn" id="cvAnexo" title="Enviar arquivo do computador" aria-label="Enviar arquivo">${icon('clipe')}</button>
@@ -632,6 +635,7 @@ async function abrirDetalhes() {
   d.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center"><h3>Detalhes do contato</h3><button class="icon-btn" id="dtX" aria-label="Fechar detalhes">${icon('x')}</button></div>
     <div style="display:flex;gap:10px;align-items:center">${avatar(nome, null, 'lg')}<div style="min-width:0"><b style="overflow-wrap:anywhere">${esc(nome)}</b><br><button class="btn sm" id="dtEd" style="margin-top:4px">Editar</button></div></div>
     <div class="sec"><span class="lbl">Telefone</span><span>${esc(fmtTel(k.whatsapp || k.telefone)) || '—'}</span>${k.email ? `<span class="small">${esc(k.email)}</span>` : ''}${k.instagram ? `<span class="small">${esc(k.instagram)}</span>` : ''}</div>
+    <div class="sec"><span class="lbl">Endereço</span>${k.endereco ? `<span class="small">${esc(k.endereco)}</span><a class="small" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(k.endereco)}" target="_blank" rel="noopener">Ver no mapa</a>` : '<span class="small muted">Não informado. Use Editar.</span>'}</div>
     <div class="sec"><span class="lbl">Responsável</span><span>${c.responsavel_id ? esc(nomePessoa(c.responsavel_id)) : 'Ninguém (na fila)'}${c.area_id ? ' · área ' + esc(S.areas.find((a) => a.id === c.area_id)?.nome || '') : ''}</span></div>
     <div class="sec"><span class="lbl">Etiquetas <button class="btn sm ghost" id="dtEtq">Gerenciar</button></span><div class="etqs">${etqsDe(c).length ? chipsEtiquetas(etqsDe(c), 20) : '<span class="small muted">Nenhuma</span>'}</div></div>
     <div class="sec"><span class="lbl">Mídia, links e documentos <button class="btn sm ghost" id="dtMidia">Ver</button></span><span class="small muted" id="dtMidiaN"></span></div>
@@ -676,14 +680,55 @@ function novaConversa() {
 }
 
 /* ---------- produtos, agendamento ---------- */
+// Pendências deste cliente (orçamento em rascunho, lembrete atrasado, pagamento pendente)
+async function desenharPendencias() {
+  const c = conv(C.sel); if (!c) return;
+  const { buscarPendencias } = await import('../pendencias.js');
+  const l = await buscarPendencias({ cliente: c.cliente_id }).catch(() => []);
+  if (C.sel !== c.id) return;
+  C.pendConv = c.id; C.orcPend = new Map(l.filter((p) => p.orc).map((p) => [p.orc.id, p.orc]));
+  C.pendHtml = l.length ? `<div class="cv-aviso pend"><b>Pendente:</b>${l.slice(0, 3).map((p) => `<span>${esc(p.texto)}${p.orc ? ` <button type="button" class="btn sm" data-env-orc="${p.orc.id}">Enviar agora</button>` : ` <a href="${p.href}">Abrir</a>`}</span>`).join('')}</div>` : '';
+  const box = $('#cvPend'); if (box) { box.innerHTML = C.pendHtml; ligarPendencias(); }
+}
+function ligarPendencias() {
+  const box = $('#cvPend'); if (!box) return;
+  box.onclick = async (e) => {
+    const b = e.target.closest('[data-env-orc]'); if (!b) return;
+    const o = C.orcPend?.get(b.dataset.envOrc); if (!o) return;
+    b.disabled = true;
+    try {
+      const { enviarNoChat } = await import('./orcamentos.js');
+      await enviarNoChat({ ...o, conversa_id: o.conversa_id || C.sel });
+      toast(`Orçamento ${o.numero} enviado no chat`); recarregarMsgs(); desenharPendencias();
+    } catch (er) { b.disabled = false; falhou(er); }
+  };
+}
+// Regras da loja (cadastradas pelo gerente em Configurações): clique para pôr na mensagem
+async function regrasLoja() {
+  const { empresaAtual } = await import('../app.js');
+  const cfg = empresaAtual()?.config || {};
+  const l = String(cfg.regras || '').split('\n').map((x) => x.trim()).filter(Boolean);
+  const dm = cfg.desconto_max;
+  const f = abrir(`<h3>Regras da loja</h3>
+    ${l.length ? `<p class="hint">Clique numa regra para colocar na mensagem.</p><div class="list">${l.map((r, i) => `<button type="button" class="row" data-rg="${i}" style="text-align:left;width:100%;cursor:pointer;border:0;background:none;font:inherit;color:inherit"><div class="main-c"><div class="t">${esc(r)}</div></div></button>`).join('')}</div>`
+      : `<div class="empty">${lider() ? 'Nenhuma regra cadastrada ainda. Cadastre em <a href="#/config">Configurações > Regras da loja</a>.' : 'O gerente ainda não cadastrou as regras da loja.'}</div>`}
+    ${dm != null && dm !== '' ? `<p class="hint">Desconto máximo do vendedor: <b>${esc(String(dm).replace('.', ','))}%</b></p>` : ''}
+    <div class="dlg-actions"><div class="r"><button type="button" class="btn" id="f-cancel">Fechar</button></div></div>`);
+  f.onclick = (e) => {
+    const b = e.target.closest('[data-rg]'); if (!b) return;
+    const ta = $('#cvTxt'); fechar();
+    if (ta) { inserirNoCursor(ta, (ta.value && !/\s$/.test(ta.value) ? ' ' : '') + l[Number(b.dataset.rg)]); ta.dispatchEvent(new Event('input')); ta.focus(); }
+  };
+}
 // Atalhos de venda: tudo já vem com o cliente desta conversa
 async function atalhoVenda(v) {
   const c = conv(C.sel); if (!c) return;
   const k = c.cliente || {};
   const ctx = { cliente_id: c.cliente_id, conversa_id: c.id, responsavel_id: c.responsavel_id || undefined };
-  const depois = () => { if (C.det) abrirDetalhes(); };
+  const depois = () => { if (C.det) abrirDetalhes(); desenharPendencias(); };
   try {
     if (v === 'produto') return enviarProduto();
+    if (v === 'regras') return regrasLoja();
     if (v === 'orcamento') return (await import('./orcamentos.js')).formOrcamento(null, () => { recarregarMsgs(); depois(); }, ctx);
     if (v === 'pedido') return (await import('./pedidos.js')).formPedido(null, depois, ctx);
     if (v === 'negocio') return (await import('./funil.js')).novoNegocio({ ...ctx, nomeCliente: k.nome }, depois);

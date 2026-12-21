@@ -8,12 +8,12 @@ const ETAPAS = [
   { id: 'ganho', nome: 'Fechado (ganho)', cor: 'var(--good)' }, { id: 'perdido', nome: 'Perdido', cor: 'var(--bad)' },
 ];
 const FECHADAS = ['ganho', 'perdido'];
-let el, negs = [], nomes = new Map(), pessoaF = '';
+let el, negs = [], nomes = new Map(), pessoaF = '', docs = new Map();
 
 export default {
   async render(root) {
     el = root;
-    el.innerHTML = `<div class="bar"><div><h2>Funil de vendas</h2><p class="sub">Os negócios em andamento, do primeiro contato ao fechamento.</p></div>
+    el.innerHTML = `<div class="bar"><div><h2>Funil de vendas</h2><p class="sub">Os negócios em andamento, do primeiro contato ao fechamento. Orçamentos e pedidos movem o negócio sozinhos: orçamento enviado vai para Proposta, pedido criado vai para Ganho.</p></div>
       <div class="bar-r">${lider() ? `<select id="fnP" aria-label="Pessoa"><option value="">Todos</option>${opcoesPessoas(pessoaF)}</select>` : ''}<button class="btn pri" id="fnNovo">${icon('mais2')}Novo negócio</button></div></div>
       <div class="board-wrap"><div class="board" id="board"><div class="empty">Carregando…</div></div></div>`;
     $('#fnNovo').onclick = () => form();
@@ -28,6 +28,17 @@ async function carregar() {
     negs = await buscarTudo('negocios', (x) => x.eq('empresa_id', S.empresaId));
     const ids = [...new Set(negs.map((n) => n.cliente_id).filter(Boolean))];
     nomes = new Map(ids.length ? (await q(S.sb.from('clientes').select('id,nome').in('id', ids.slice(0, 500)))).map((c) => [c.id, c.nome]) : []);
+    // orçamentos e pedidos ligados a cada negócio (venda ligada)
+    docs = new Map();
+    const nids = negs.filter((n) => !['perdido'].includes(n.etapa)).map((n) => n.id).slice(0, 300);
+    if (nids.length) {
+      const [orcs, peds] = await Promise.all([
+        q(S.sb.from('orcamentos').select('numero,status,negocio_id').in('negocio_id', nids)).catch(() => []),
+        q(S.sb.from('pedidos').select('numero,status,negocio_id').in('negocio_id', nids)).catch(() => []),
+      ]);
+      for (const o of orcs) docs.set(o.negocio_id, [...(docs.get(o.negocio_id) || []), `<a href="#/orcamentos">Orçamento ${o.numero}</a>${o.status === 'rascunho' ? ' (rascunho)' : ''}`]);
+      for (const p of peds) docs.set(p.negocio_id, [...(docs.get(p.negocio_id) || []), `<a href="#/pedidos">Pedido ${p.numero}</a>${p.status === 'cancelado' ? ' (cancelado)' : ''}`]);
+    }
     desenhar();
   } catch (e) { falhou(e); }
 }
@@ -39,6 +50,7 @@ function desenhar() {
     return `<div class="col" style="--stage:${et.cor}"><div class="col-h"><b>${et.nome}</b><span class="small muted">${ns.length} · ${brl(soma(ns))}</span></div>
       ${ns.length ? ns.map((n) => `<div class="card"><div class="t">${esc(n.titulo)}</div>
         <div class="meta"><span>${esc(nomes.get(n.cliente_id) || 'Sem cliente')}</span><b>${brl(n.valor)}</b></div>
+        ${docs.get(n.id) ? `<div class="meta small">${docs.get(n.id).join(' · ')}</div>` : ''}
         ${lider() ? `<div class="meta"><span>${esc(nomePessoa(n.responsavel_id))}</span></div>` : ''}
         <div class="meta"><select data-mv="${n.id}" aria-label="Mover etapa">${ETAPAS.map((e) => `<option value="${e.id}" ${e.id === n.etapa ? 'selected' : ''}>${e.nome}</option>`).join('')}</select>
         <button class="btn sm" data-ed="${n.id}">Editar</button></div></div>`).join('') : '<div class="small muted" style="padding:6px 4px">Vazio</div>'}</div>`;

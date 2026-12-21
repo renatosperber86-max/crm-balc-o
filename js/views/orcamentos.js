@@ -117,6 +117,12 @@ export async function formOrcamento(o0, onSalvo, ctx = {}) {
     const itens = o.itens.map((i) => ({ descricao: String(i.descricao || '').trim(), qtd: Number(i.qtd) || 0, preco: Number(i.preco) || 0, produto_id: i.produto_id || null })).filter((i) => i.descricao);
     if (!itens.length) throw new Error('Coloque pelo menos um item.');
     const t = totais();
+    // desconto máximo da loja (Configurações > Regras da loja) vale para funcionários
+    const dm = empresaAtual()?.config?.desconto_max;
+    const desc = Number(f.querySelector('#oiDesc').value) || 0;
+    if (!lider() && dm != null && dm !== '' && t.sub > 0 && desc / t.sub * 100 > Number(dm) + 0.001) {
+      throw new Error(`O desconto passa do máximo da loja (${String(dm).replace('.', ',')}%, até ${brl(t.sub * Number(dm) / 100)}). Peça para o gerente.`);
+    }
     const dados = { itens, subtotal: t.sub, desconto: Number(f.querySelector('#oiDesc').value) || 0, frete: Number(f.querySelector('#oiFrete').value) || 0, total: t.total,
       validade: f.querySelector('#oiVal').value || null, condicoes: f.querySelector('#oiCond').value.trim(), obs: f.querySelector('#oiObs').value.trim(), pdf_path: null,
       responsavel_id: lider() ? (d.responsavel_id || o.responsavel_id) : (o.responsavel_id || S.me.id) };

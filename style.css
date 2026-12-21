@@ -467,3 +467,8 @@ dialog::backdrop{background:rgba(5,15,13,.5)}
 .cal-h h3{white-space:nowrap}
 /* funil no celular: uma coluna por vez, deslizando para o lado */
 @media (max-width:700px){.board{grid-auto-columns:85vw}.board-wrap{scroll-snap-type:x mandatory}.board .col{scroll-snap-align:start}}
+/* pendências (Painel e topo da conversa) */
+.cv-aviso.pend{background:var(--gold-soft);flex-direction:column;align-items:flex-start;gap:4px}
+.cv-aviso.pend span{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.panel.pend .pend-i{text-decoration:none;color:inherit}
+.panel.pend .pend-i.grave .t::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--bad);margin-right:8px;vertical-align:middle}
