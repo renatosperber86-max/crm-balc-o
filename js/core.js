@@ -109,6 +109,7 @@ const IC = {
   hist: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.01"/>',
   estrela: '<path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/>',
+  salvar: '<path d="M5 3h11l3 3v15H5z"/><path d="M8 3v5h7V3M8 21v-7h8v7"/>',
   responder: '<path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 6 6v4"/>',
   baixar: '<path d="M12 4v12M7 11l5 5 5-5M5 20h14"/>',
   doc: '<path d="M14 3H6v18h12V7zM14 3v4h4"/>',

@@ -58,6 +58,8 @@ svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 .icon-btn{border:0;background:transparent;color:var(--muted);width:36px;height:36px;border-radius:8px;display:inline-grid;place-items:center;cursor:pointer;position:relative;flex:none}
 .icon-btn:hover{background:var(--surface-2);color:var(--ink)}
 .icon-btn.on{color:var(--accent)}
+.icon-btn.fav-on{color:var(--gold)}
+.icon-btn.fav-on svg{fill:currentColor}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 input,select,textarea{font:15px var(--body);color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:8px 10px;width:100%}
 input[type=checkbox],input[type=radio]{width:auto;accent-color:var(--accent)}

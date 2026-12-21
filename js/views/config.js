@@ -1,4 +1,4 @@
-// Configurações da empresa: áreas, tempo de resposta e WhatsApp
+// Configurações da empresa: áreas, tempo de resposta, WhatsApp e conversas salvas / favoritas
 import { S, $, esc, q, rpc, api, abrir, rodape, toast, falhou, icon, isAdmin, confirmar } from '../core.js';
 import { carregarBase, carregarEmpresas, empresaAtual } from '../app.js';
 
@@ -12,11 +12,14 @@ export default {
       <div id="cfAuto"></div>
       <div class="panel"><div class="panel-h"><div><h3>Áreas da empresa</h3><p>Para encaminhar atendimentos entre setores (ex.: Vendas para Assistência).</p></div><button class="btn sm" id="cfNovaArea">${icon('mais2')}Nova área</button></div><div id="cfAreas"></div></div>
       <div class="panel"><div class="panel-h"><div><h3>Tempo de resposta esperado</h3><p>O painel mostra quantas primeiras respostas saíram dentro deste prazo.</p></div></div>
-        <form id="cfSla" style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap"><div class="field" style="max-width:200px"><label for="cfMin">Minutos</label><input id="cfMin" type="number" min="1" max="1440" value="${emp?.sla_minutos || 5}"></div><button class="btn pri">Salvar</button></form></div>`;
+        <form id="cfSla" style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap"><div class="field" style="max-width:200px"><label for="cfMin">Minutos</label><input id="cfMin" type="number" min="1" max="1440" value="${emp?.sla_minutos || 5}"></div><button class="btn pri">Salvar</button></form></div>
+      <div class="panel"><div class="panel-h"><div><h3>Mídias antigas e conversas guardadas</h3><p>Fotos, vídeos, áudios e documentos com mais de 6 meses são apagados sozinhos do chat, para não lotar o armazenamento. As mensagens de texto continuam.</p></div></div>
+        <p style="margin:0 0 10px">As conversas <b>salvas</b> (menu ⋮ da conversa, Salvar) e as <b>favoritas</b> (estrela) nunca têm as mídias apagadas. Elas só voltam para a limpeza se você apagar a lista aqui embaixo.</p>
+        <div id="cfProt"><div class="empty">Carregando…</div></div></div>`;
     $('#cfNovaArea').onclick = () => formArea();
     $('#cfAreas').onclick = (e) => { const b = e.target.closest('[data-ar]'); if (b) formArea(S.areas.find((a) => a.id === b.dataset.ar)); };
     $('#cfSla').onsubmit = async (e) => { e.preventDefault(); try { await rpc('salvar_config_empresa', { p_empresa: S.empresaId, p_sla: Number($('#cfMin').value) }); await carregarEmpresas(); toast('Tempo de resposta salvo'); } catch (er) { falhou(er); } };
-    areas(); whatsapp(); automacoes();
+    areas(); whatsapp(); automacoes(); protegidas();
   },
 };
 function areas() {
@@ -62,6 +65,29 @@ function conectar(c, temToken) {
     toast('WhatsApp conectado: ' + (r.info?.display_phone_number || '')); if (r.inscrito && r.inscrito !== true) toast('Conectado, mas não consegui inscrever o webhook: ' + r.inscrito, true);
     await carregarBase(); whatsapp();
   });
+}
+
+/* ---------- conversas salvas e favoritas ---------- */
+async function protegidas(acao) {
+  const box = $('#cfProt'); if (!box) return;
+  let r;
+  try { r = await rpc('conversas_protegidas', { p_empresa: S.empresaId, p_acao: acao || 'contar' }); }
+  catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  if (acao) toast(acao === 'apagar_salvas' ? `${r.alteradas} conversa(s) tirada(s) dos salvos` : `${r.alteradas} conversa(s) tirada(s) dos favoritos`);
+  const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
+  box.innerHTML = `<div class="list small">
+      <div class="row"><div class="main-c"><div class="t">Conversas salvas: ${plural(r.salvas, 'conversa', 'conversas')}</div><div class="s">Tira todas da lista de salvas. As conversas e as mensagens continuam no CRM.</div></div><button class="btn sm danger" id="cfApSalvas" ${r.salvas ? '' : 'disabled'}>Apagar conversas salvas</button></div>
+      <div class="row"><div class="main-c"><div class="t">Conversas favoritas: ${plural(r.favoritas, 'conversa', 'conversas')}</div><div class="s">Tira a estrela de todas, de todas as pessoas${isAdmin() ? '' : ' da sua equipe'}. As conversas e as mensagens continuam no CRM.</div></div><button class="btn sm danger" id="cfApFavs" ${r.favoritas ? '' : 'disabled'}>Apagar favoritas</button></div>
+    </div>
+    <p class="hint" style="margin-top:8px">Depois de apagar a lista, as mídias com mais de 6 meses dessas conversas também serão apagadas na próxima limpeza automática (em até 10 minutos). Isso não pode ser desfeito.</p>`;
+  $('#cfApSalvas').onclick = async () => {
+    if (!(await confirmar('Apagar conversas salvas?', `${plural(r.salvas, 'conversa deixa', 'conversas deixam')} de ser salva(s). As fotos, vídeos, áudios e documentos com mais de 6 meses delas serão apagados na próxima limpeza e não dá para recuperar. As mensagens de texto continuam.`, 'Apagar salvas', true))) return;
+    protegidas('apagar_salvas');
+  };
+  $('#cfApFavs').onclick = async () => {
+    if (!(await confirmar('Apagar favoritas?', `${plural(r.favoritas, 'conversa perde', 'conversas perdem')} a estrela. As fotos, vídeos, áudios e documentos com mais de 6 meses delas serão apagados na próxima limpeza, a não ser que estejam salvas. Não dá para recuperar. As mensagens de texto continuam.`, 'Apagar favoritas', true))) return;
+    protegidas('apagar_favoritas');
+  };
 }
 
 /* ---------- automações ---------- */
