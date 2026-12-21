@@ -43,7 +43,7 @@ export default {
     tickLista = setInterval(() => { if (S.rtOk && !document.hidden) carregarLista(true); }, 60000);
   },
   mudarArg(arg) { if (arg) abrirConversa(arg); else fecharConversa(); },
-  sair() { desligar.forEach((f) => f()); desligar = []; clearInterval(tickLista); pararGravacao(true); },
+  sair() { desligar.forEach((f) => f()); desligar = []; clearInterval(tickLista); pararGravacao(true); sairOlho(); },
 };
 
 /* ---------- lista ---------- */
@@ -170,11 +170,13 @@ async function abrirConversa(id) {
     <div class="cv-msgs" id="cvMsgs" aria-live="polite"><div class="evt">Carregando mensagens…</div></div>
     <div class="cv-comp" id="cvComp"></div>`;
   desenharCabecalho(); desenharComposer();
+  entrarOlho(id);
   await recarregarMsgs();
   const c = conv(id); if (c?.nao_lidas > 0) marcarLida(c);
   if (C.det) abrirDetalhes();
 }
 function fecharConversa() {
+  sairOlho();
   C.sel = null; $('#chat')?.classList.remove('aberta', 'com-det');
   $('#chat-det')?.remove();
   const box = $('#conv'); if (box) box.innerHTML = '<div class="vazio-conv"><div class="empty"><b>Nenhuma conversa aberta</b><br>Escolha uma conversa na lista para atender.</div></div>';
@@ -200,12 +202,48 @@ async function recarregarMsgs(tudo) {
   } catch (e) { falhou(e); }
 }
 
+/* ---------- olho roxo: avisa quando um gerente ou o administrador está acompanhando a conversa ----------
+   Cada pessoa com a conversa aberta "marca presença" num canal de tempo real só dessa conversa.
+   Quando sai (fecha a conversa, troca de conversa, sai do chat ou fecha o navegador), a presença some sozinha. */
+let olho = null;
+function entrarOlho(id) {
+  if (olho?.id === id) return;
+  sairOlho();
+  if (!S.sb || !S.me) return;
+  const ch = S.sb.channel('olho-' + id, { config: { presence: { key: S.me.id } } });
+  ch.on('presence', { event: 'sync' }, desenharOlho);
+  ch.subscribe((st) => { if (st === 'SUBSCRIBED') ch.track({ id: S.me.id, papel: S.me.papel }).catch(() => {}); });
+  olho = { id, ch };
+}
+function sairOlho() {
+  if (!olho) return;
+  const ch = olho.ch; olho = null;
+  ch.untrack().catch(() => {}).finally(() => S.sb.removeChannel(ch));
+  desenharOlho();
+}
+// quem está acompanhando: gerente ou administrador com a conversa aberta, que não é o responsável por ela
+function monitorando() {
+  if (!olho || olho.id !== C.sel) return false;
+  const c = conv(C.sel);
+  return Object.values(olho.ch.presenceState()).flat()
+    .some((p) => p.id !== S.me.id && (p.papel === 'gerente' || p.papel === 'admin') && p.id !== c?.responsavel_id);
+}
+function desenharOlho() {
+  const o = $('#cvOlho'); if (!o) return;
+  const sim = monitorando();
+  o.hidden = !sim;
+  o.title = sim ? 'Conversa sendo acompanhada' : '';
+  o.setAttribute('aria-label', o.title);
+  o.setAttribute('role', sim ? 'img' : 'presentation');
+}
+
 function desenharCabecalho() {
   const c = conv(C.sel); const h = $('#cvH'); if (!c || !h) return;
   const k = c.cliente || {}; const nome = k.nome || fmtTel(k.whatsapp) || 'Sem nome';
   const podeAssumir = atende() && (!c.responsavel_id || (lider() && c.responsavel_id !== S.me.id));
   h.innerHTML = `<button class="icon-btn cv-voltar" id="cvVoltar" aria-label="Voltar para a lista">${icon('voltar')}</button>
     ${avatar(nome, null)}
+    <span class="cv-olho" id="cvOlho" hidden>${icon('olho')}</span>
     <div class="cv-id"><span class="nm">${esc(nome)}${k.bloqueado ? ' <span class="chip bad">Bloqueado</span>' : ''}</span><span class="tel">${esc(fmtTel(k.whatsapp || k.telefone))}${c.responsavel_id && c.responsavel_id !== S.me.id ? ' · com ' + esc(nomePessoa(c.responsavel_id)) : ''}</span></div>
     ${podeAssumir && !c.responsavel_id ? '<button class="btn sm pri" id="cvAssumir">Assumir</button>' : ''}
     <button class="icon-btn" id="cvHist" title="Histórico do atendimento" aria-label="Histórico do atendimento">${icon('hist')}</button>
@@ -214,6 +252,7 @@ function desenharCabecalho() {
     <button class="stbtn st-${c.status}" id="cvStatus" title="Mudar status">${STATUS[c.status]?.nome}</button>
     <button class="icon-btn ${C.det ? 'on' : ''}" id="cvDet" title="Detalhes do contato" aria-label="Detalhes do contato" aria-pressed="${C.det}">${icon('info')}</button>`;
   $('#cvVoltar').onclick = () => irPara('#/chat');
+  desenharOlho();
   $('#cvAssumir') && ($('#cvAssumir').onclick = assumir);
   $('#cvHist').onclick = historico;
   $('#cvBuscar').onclick = abrirBusca;
