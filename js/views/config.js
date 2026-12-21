@@ -17,7 +17,7 @@ export default {
     $('#cfNovaArea').onclick = () => formArea();
     $('#cfAreas').onclick = (e) => { const b = e.target.closest('[data-ar]'); if (b) formArea(S.areas.find((a) => a.id === b.dataset.ar)); };
     $('#cfSla').onsubmit = async (e) => { e.preventDefault(); try { await rpc('salvar_config_empresa', { p_empresa: S.empresaId, p_sla: Number($('#cfMin').value) }); await carregarEmpresas(); toast('Tempo de resposta salvo'); } catch (er) { falhou(er); } };
-    areas(); whatsapp(); automacoes(); regrasLoja();
+    areas(); whatsapp(); automacoes();
   },
 };
 function areas() {
@@ -33,6 +33,7 @@ function formArea(a) {
   async () => { await q(S.sb.from('areas').delete().eq('id', a.id)); await carregarBase(); areas(); toast('Área excluída'); });
 }
 async function whatsapp() {
+  regrasLoja(); // painel das regras da loja (fica logo abaixo do WhatsApp)
   const box = $('#cfWa');
   let info;
   try { info = await api('whatsapp-admin', { acao: 'info', empresa_id: S.empresaId }); } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
