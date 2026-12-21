@@ -373,6 +373,15 @@ alter table public.conversas add column if not exists pesquisa_em timestamptz;
 alter table public.conversas add column if not exists auto_resposta_em timestamptz;
 alter table public.mensagens add column if not exists automatica boolean not null default false;
 
+-- ---------- versão 4: conversas salvas e limpeza automática das mídias com mais de 6 meses ----------
+alter table public.conversas add column if not exists salva boolean not null default false;
+alter table public.conversas add column if not exists salva_por uuid references public.perfis(id) on delete set null;
+alter table public.conversas add column if not exists salva_em timestamptz;
+alter table public.mensagens add column if not exists midia_apagada_em timestamptz;
+create index if not exists mensagens_midia_antiga_idx on public.mensagens(criado_em) where midia_path is not null;
+create index if not exists mensagens_midia_path_idx on public.mensagens(midia_path) where midia_path is not null;
+create index if not exists conv_fav_conversa_idx on public.conversa_favoritas(conversa_id);
+
 -- Notas internas da conversa (o cliente não vê)
 create table if not exists public.notas_internas (
   id uuid primary key default gen_random_uuid(),
@@ -1134,6 +1143,73 @@ begin
   return found;
 end $$;
 
+-- Salvar conversa: as mídias dela nunca são apagadas pela limpeza automática
+create or replace function public.salvar_conversa(p_conversa uuid, p_salva boolean) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.pode_ver_conversa(p_conversa) then raise exception 'Você não tem acesso a esta conversa.'; end if;
+  update public.conversas set salva = p_salva,
+    salva_por = case when p_salva then auth.uid() end, salva_em = case when p_salva then now() end
+  where id = p_conversa;
+end $$;
+
+-- Configurações: contar e apagar a lista de conversas salvas / favoritas (só gerente e administrador).
+-- As conversas e as mensagens continuam; elas só deixam de ser protegidas da limpeza das mídias antigas.
+create or replace function public.conversas_protegidas(p_empresa uuid, p_acao text default 'contar') returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare n int := 0;
+begin
+  if not public.lider_da_empresa(p_empresa) then raise exception 'Só o gerente ou o administrador pode fazer isso.'; end if;
+  if p_acao = 'apagar_salvas' then
+    update public.conversas c set salva = false, salva_por = null, salva_em = null
+    where c.empresa_id = p_empresa and c.salva and public.pode_ver_conversa_reg(c.empresa_id, c.responsavel_id, c.area_id);
+    get diagnostics n = row_count;
+  elsif p_acao = 'apagar_favoritas' then
+    select count(distinct f.conversa_id) into n from public.conversa_favoritas f join public.conversas c on c.id = f.conversa_id
+    where c.empresa_id = p_empresa and public.pode_ver_conversa_reg(c.empresa_id, c.responsavel_id, c.area_id);
+    delete from public.conversa_favoritas f using public.conversas c
+    where c.id = f.conversa_id and c.empresa_id = p_empresa and public.pode_ver_conversa_reg(c.empresa_id, c.responsavel_id, c.area_id);
+  elsif p_acao <> 'contar' then raise exception 'Ação desconhecida.';
+  end if;
+  return jsonb_build_object('alteradas', n,
+    'salvas', (select count(*) from public.conversas c
+      where c.empresa_id = p_empresa and c.salva and public.pode_ver_conversa_reg(c.empresa_id, c.responsavel_id, c.area_id)),
+    'favoritas', (select count(distinct f.conversa_id) from public.conversa_favoritas f join public.conversas c on c.id = f.conversa_id
+      where c.empresa_id = p_empresa and public.pode_ver_conversa_reg(c.empresa_id, c.responsavel_id, c.area_id)));
+end $$;
+
+-- Limpeza automática: mídias com mais de 6 meses de conversas que não estão salvas nem favoritas.
+-- apagar_arquivo diz se o arquivo pode sair do armazenamento (só arquivos do chat que nada mais usa:
+-- nem outra mensagem recente ou protegida, nem a galeria, nem o chat da equipe).
+create or replace function public.midias_para_limpar(p_limite int default 100)
+returns table (id uuid, midia_path text, apagar_arquivo boolean)
+language sql stable security definer set search_path = public as $$
+  select m.id, m.midia_path,
+    (m.midia_path like '%/chat/%'
+      and not exists (select 1 from public.mensagens o join public.conversas oc on oc.id = o.conversa_id
+        where o.midia_path = m.midia_path and o.id <> m.id
+          and (o.criado_em >= now() - interval '6 months' or oc.salva
+            or exists (select 1 from public.conversa_favoritas f2 where f2.conversa_id = oc.id)))
+      and not exists (select 1 from public.arquivos a where a.path = m.midia_path)
+      and not exists (select 1 from public.equipe_mensagens e where e.midia_path = m.midia_path))
+  from public.mensagens m
+  join public.conversas c on c.id = m.conversa_id
+  where m.midia_path is not null and m.criado_em < now() - interval '6 months'
+    and not c.salva
+    and not exists (select 1 from public.conversa_favoritas f where f.conversa_id = c.id)
+  order by m.criado_em
+  limit greatest(1, least(p_limite, 500))
+$$;
+
+-- A limpeza roda no máximo a cada 10 minutos
+create or replace function public.pode_limpar_midias() returns boolean
+language plpgsql security definer set search_path = public as $$
+begin
+  insert into public._config (chave, valor, atualizado_em) values ('ultima_limpeza_midias', '', now() - interval '1 day') on conflict (chave) do nothing;
+  update public._config set atualizado_em = now() where chave = 'ultima_limpeza_midias' and atualizado_em < now() - interval '10 minutes';
+  return found;
+end $$;
+
 -- Chamado pelo relógio do banco (pg_cron) a cada minuto
 create or replace function public.disparar_automacoes() returns void
 language plpgsql security definer set search_path = public as $$
@@ -1613,14 +1689,16 @@ begin
     'abrir_conversa(uuid)','assumir_conversa(uuid)','transferir_conversa(uuid,uuid)','mudar_status_conversa(uuid,text)',
     'encaminhar_conversa(uuid,uuid,text,int)','resolver_encaminhamento(uuid,text)','criar_conversa_equipe(uuid,text,text,uuid[])',
     'membros_grupo(uuid,uuid[],uuid[])','painel_metricas(uuid,date,date,uuid,uuid,text)','notificar(uuid,uuid,text,text,text,text)',
-    'transferir_carteira(uuid,uuid,boolean)','transferir_contatos(uuid[],uuid)','salvar_config(uuid,jsonb)','registrar_url_automacao(text)'] loop
+    'transferir_carteira(uuid,uuid,boolean)','transferir_contatos(uuid[],uuid)','salvar_config(uuid,jsonb)','registrar_url_automacao(text)',
+    'salvar_conversa(uuid,boolean)','conversas_protegidas(uuid,text)'] loop
     execute format('revoke all on function public.%s from public, anon', f);
     execute format('grant execute on function public.%s to authenticated, service_role', f);
   end loop;
   -- notificar só é usada por dentro do banco
   execute 'revoke all on function public.notificar(uuid,uuid,text,text,text,text) from authenticated';
   -- estas só o servidor (e o próprio banco) usam
-  foreach f in array array['distribuir(uuid)','pode_processar()','disparar_automacoes()','processar_alertas()','processar_retornos()','distribuir_fila()'] loop
+  foreach f in array array['distribuir(uuid)','pode_processar()','disparar_automacoes()','processar_alertas()','processar_retornos()','distribuir_fila()',
+    'midias_para_limpar(int)','pode_limpar_midias()'] loop
     execute format('revoke all on function public.%s from public, anon, authenticated', f);
     execute format('grant execute on function public.%s to service_role', f);
   end loop;
@@ -1704,6 +1782,6 @@ revoke all on public._instalacao from anon, authenticated;
 select case when (select valor from public._instalacao where chave = 'arquivos') <> 'ok'
   then 'Banco atualizado, MAS as regras de arquivos não foram criadas: ' || coalesce((select valor from public._instalacao where chave = 'arquivos'), '?') || '. Mande um print disso para o suporte.'
   when (select valor from public._instalacao where chave = 'relogio') <> 'ok'
-  then 'Tudo certo! Banco do CRM Balcão atualizado (versão 3). Obs.: o relógio automático não ligou, então as automações rodam enquanto alguém estiver com o CRM aberto.'
-  else 'Tudo certo! Banco do CRM Balcão atualizado (versão 3), com o relógio das automações ligado.'
+  then 'Tudo certo! Banco do CRM Balcão atualizado (versão 4). Obs.: o relógio automático não ligou, então as automações rodam enquanto alguém estiver com o CRM aberto.'
+  else 'Tudo certo! Banco do CRM Balcão atualizado (versão 4), com o relógio das automações ligado.'
   end as resultado;

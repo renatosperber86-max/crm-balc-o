@@ -77,6 +77,7 @@ function filtrar() {
     if (C.filtro === 'favoritas' && !C.favs.has(c.id)) return false;
     if (C.filtro === 'minhas' && c.responsavel_id !== S.me.id) return false;
     if (C.filtro === 'fixadas' && !c.fixada) return false;
+    if (C.filtro === 'salvas' && !c.salva) return false;
     if (C.filtro.startsWith('st:') && c.status !== C.filtro.slice(3)) return false;
     if (C.filtro.startsWith('etq:') && !etqsDe(c).includes(C.filtro.slice(4))) return false;
     if (C.filtro.startsWith('resp:') && c.responsavel_id !== C.filtro.slice(5)) return false;
@@ -115,7 +116,7 @@ function itemLista(c) {
   const resp = lider() && c.responsavel_id && c.responsavel_id !== S.me.id ? ` · ${esc(nomePessoa(c.responsavel_id))}` : '';
   return `<a class="ci st-${c.status}" href="#/chat/${c.id}" data-conv="${c.id}" ${C.sel === c.id ? 'aria-current="true"' : ''}>
     ${avatar(nome, null)}
-    <div class="c-main"><div class="c-l1"><span class="nm">${c.fixada ? '📌 ' : ''}${C.favs.has(c.id) ? '★ ' : ''}${esc(nome)}</span><span class="hr">${fmtQuando(c.ultima_msg_em || c.criado_em)}</span></div>
+    <div class="c-main"><div class="c-l1"><span class="nm">${c.fixada ? '📌 ' : ''}${C.favs.has(c.id) ? '★ ' : ''}${c.salva ? '💾 ' : ''}${esc(nome)}</span><span class="hr">${fmtQuando(c.ultima_msg_em || c.criado_em)}</span></div>
       <span class="tel">${esc(fmtTel(k.whatsapp || k.telefone))}</span>
       ${prev ? `<span class="pv">${esc(prev)}</span>` : ''}
       ${etqsDe(c).length ? `<div class="etqs">${chipsEtiquetas(etqsDe(c), 2)}</div>` : ''}
@@ -126,7 +127,7 @@ function cliqueFiltro(e) {
   const f = b.dataset.f;
   if (f !== 'mais') { C.filtro = f; desenharLista(); return; }
   if (!['todos', 'naolidas', 'favoritas'].includes(C.filtro)) { C.filtro = 'todos'; desenharLista(); return; }
-  const itens = [['minhas', 'Minhas conversas'], ['fixadas', 'Fixadas'], ['arquivadas', 'Arquivadas'], '-',
+  const itens = [['minhas', 'Minhas conversas'], ['fixadas', 'Fixadas'], ['salvas', 'Salvas'], ['arquivadas', 'Arquivadas'], '-',
     ...Object.entries(STATUS).map(([k, v]) => ['st:' + k, v.nome])];
   if (S.etiquetas.length) itens.push('-', ...S.etiquetas.slice(0, 30).map((e2) => ['etq:' + e2.id, 'Etiqueta: ' + e2.nome]));
   if (lider()) itens.push('-', ...S.pessoas.filter((p) => p.papel !== 'admin' && p.ativo).map((p) => ['resp:' + p.id, 'Responsável: ' + (p.nome || p.email)]));
@@ -206,10 +207,11 @@ function desenharCabecalho() {
   const podeAssumir = atende() && (!c.responsavel_id || (lider() && c.responsavel_id !== S.me.id));
   h.innerHTML = `<button class="icon-btn cv-voltar" id="cvVoltar" aria-label="Voltar para a lista">${icon('voltar')}</button>
     ${avatar(nome, null)}
-    <div class="cv-id"><span class="nm">${esc(nome)}${k.bloqueado ? ' <span class="chip bad">Bloqueado</span>' : ''}</span><span class="tel">${esc(fmtTel(k.whatsapp || k.telefone))}${c.responsavel_id && c.responsavel_id !== S.me.id ? ' · com ' + esc(nomePessoa(c.responsavel_id)) : ''}</span></div>
+    <div class="cv-id"><span class="nm">${esc(nome)}${c.salva ? ' <span class="chip" title="Conversa salva: as mídias não são apagadas">Salva</span>' : ''}${k.bloqueado ? ' <span class="chip bad">Bloqueado</span>' : ''}</span><span class="tel">${esc(fmtTel(k.whatsapp || k.telefone))}${c.responsavel_id && c.responsavel_id !== S.me.id ? ' · com ' + esc(nomePessoa(c.responsavel_id)) : ''}</span></div>
     ${podeAssumir && !c.responsavel_id ? '<button class="btn sm pri" id="cvAssumir">Assumir</button>' : ''}
     <button class="icon-btn" id="cvHist" title="Histórico do atendimento" aria-label="Histórico do atendimento">${icon('hist')}</button>
     <button class="icon-btn" id="cvBuscar" title="Buscar na conversa" aria-label="Buscar na conversa">${icon('busca')}</button>
+    <button class="icon-btn ${C.favs.has(c.id) ? 'fav-on' : ''}" id="cvFav" title="${C.favs.has(c.id) ? 'Tirar dos favoritos' : 'Favoritar conversa'}" aria-label="Favoritar conversa" aria-pressed="${C.favs.has(c.id)}">${icon('estrela')}</button>
     <button class="icon-btn" id="cvMais" title="Mais ações" aria-label="Mais ações">${icon('mais')}</button>
     <button class="stbtn st-${c.status}" id="cvStatus" title="Mudar status">${STATUS[c.status]?.nome}</button>
     <button class="icon-btn ${C.det ? 'on' : ''}" id="cvDet" title="Detalhes do contato" aria-label="Detalhes do contato" aria-pressed="${C.det}">${icon('info')}</button>`;
@@ -217,6 +219,7 @@ function desenharCabecalho() {
   $('#cvAssumir') && ($('#cvAssumir').onclick = assumir);
   $('#cvHist').onclick = historico;
   $('#cvBuscar').onclick = abrirBusca;
+  $('#cvFav').onclick = () => alternarFavorita(c).catch(falhou);
   $('#cvMais').onclick = (e) => menuConversa(e.currentTarget);
   $('#cvStatus').onclick = mudarStatus;
   $('#cvDet').onclick = () => { C.det = !C.det; if (C.det) abrirDetalhes(); else fecharDetalhes(); desenharCabecalho(); };
@@ -242,7 +245,8 @@ function bolha(m) {
   let corpo = '';
   if (m.tipo === 'texto' || m.tipo === 'modelo' || m.tipo === 'outro') corpo = `<div class="tx">${linkificar(m.texto || (m.tipo === 'outro' ? 'Mensagem não suportada' : ''))}</div>`;
   else if (m.tipo === 'localizacao') { const [la, lo] = String(m.texto || '').split(','); corpo = `<a href="https://maps.google.com/?q=${encodeURIComponent((la || '') + ',' + (lo || ''))}" target="_blank" rel="noopener">📍 Ver localização no mapa</a>`; }
-  else { corpo = htmlMidia(m.midia_path, m.midia_mime || '', m.midia_nome, m.midia_tamanho) || `<span class="muted">${m.tipo === 'figurinha' ? 'Figurinha' : 'Mídia'} indisponível</span>`; if (m.texto) corpo += `<div class="tx" style="margin-top:4px">${linkificar(m.texto)}</div>`; }
+  else { corpo = htmlMidia(m.midia_path, m.midia_mime || '', m.midia_nome, m.midia_tamanho) || (m.midia_apagada_em ? `<span class="muted">${m.tipo === 'figurinha' ? 'Figurinha apagada' : 'Mídia apagada'} automaticamente (mais de 6 meses). Salve ou favorite a conversa para guardar as próximas.</span>`
+    : `<span class="muted">${m.tipo === 'figurinha' ? 'Figurinha' : 'Mídia'} indisponível</span>`); if (m.texto) corpo += `<div class="tx" style="margin-top:4px">${linkificar(m.texto)}</div>`; }
   const autor = m.direcao === 'out' && m.autor_id && m.autor_id !== S.me.id ? `<div class="autor">${esc(nomePessoa(m.autor_id))}</div>` : '';
   return `<div class="bb ${m.direcao}" data-msg="${m.id}" id="m-${m.id}">${autor}${quote ? `<div class="quote">${esc((quote.texto || quote.midia_nome || quote.tipo).slice(0, 120))}</div>` : ''}${corpo}
     <div class="meta">${fav ? '<span class="fav" title="Favorita">★</span>' : ''}${m.tipo === 'modelo' ? '<span>modelo</span>' : ''}<span>${fmtHora(m.criado_em)}</span>${m.direcao === 'out' ? `<span class="tk ${m.status}" title="${esc(m.erro || TKN[m.status] || '')}">${TK[m.status] || ''}</span>` : ''}</div>
@@ -496,6 +500,12 @@ function encaminhar() {
     toast('Encaminhada para ' + (S.areas.find((a) => a.id === d.area)?.nome || 'a área')); await recarregarConversa();
   });
 }
+// Conversas favoritas e salvas ficam fora da limpeza automática das mídias com mais de 6 meses
+async function alternarFavorita(c) {
+  if (C.favs.has(c.id)) { await q(S.sb.from('conversa_favoritas').delete().eq('user_id', S.me.id).eq('conversa_id', c.id)); C.favs.delete(c.id); toast('Conversa tirada dos favoritos'); }
+  else { await q(S.sb.from('conversa_favoritas').insert({ user_id: S.me.id, conversa_id: c.id })); C.favs.add(c.id); toast('Conversa favoritada. As mídias dela não serão apagadas.'); }
+  desenharLista(); if (C.sel === c.id) desenharCabecalho();
+}
 async function menuConversa(btn) {
   const c = conv(C.sel); const k = c.cliente || {}; const fav = C.favs.has(c.id);
   const itens = [
@@ -514,6 +524,7 @@ async function menuConversa(btn) {
     '-',
     ['fixar', c.fixada ? 'Desafixar conversa' : 'Fixar conversa', 'estrela'],
     ['favorita', fav ? 'Tirar dos favoritos' : 'Favoritar conversa', 'estrela'],
+    ['salvar', c.salva ? 'Tirar dos salvos' : 'Salvar', 'salvar'],
     ['naolida', 'Marcar como não lida', 'chat'],
     ['arquivar', c.arquivada ? 'Desarquivar conversa' : 'Arquivar conversa', 'pasta'],
     ['nome', 'Alterar nome do contato', 'editar'],
@@ -537,10 +548,11 @@ async function menuConversa(btn) {
       if (v === 'os') return (await import('./assistencia.js')).formOS(null, null, { cliente_id: c.cliente_id, conversa_id: c.id, responsavel_id: c.responsavel_id });
       if (v === 'etiquetas') return gerenciarEtiquetas(c.cliente_id, k.nome, (l) => { C.etq.set(c.cliente_id, l); desenharLista(); if (C.det) abrirDetalhes(); });
       if (v === 'fixar') { await q(S.sb.from('conversas').update({ fixada: !c.fixada }).eq('id', c.id)); c.fixada = !c.fixada; desenharLista(); return; }
-      if (v === 'favorita') {
-        if (fav) await q(S.sb.from('conversa_favoritas').delete().eq('user_id', S.me.id).eq('conversa_id', c.id)), C.favs.delete(c.id);
-        else await q(S.sb.from('conversa_favoritas').insert({ user_id: S.me.id, conversa_id: c.id })), C.favs.add(c.id);
-        desenharLista(); return;
+      if (v === 'favorita') return alternarFavorita(c);
+      if (v === 'salvar') {
+        await rpc('salvar_conversa', { p_conversa: c.id, p_salva: !c.salva }); c.salva = !c.salva;
+        toast(c.salva ? 'Conversa salva. As fotos, vídeos e áudios dela não serão apagados.' : 'Conversa tirada dos salvos');
+        desenharLista(); desenharCabecalho(); return;
       }
       if (v === 'naolida') { await q(S.sb.from('conversas').update({ nao_lidas: Math.max(1, c.nao_lidas) }).eq('id', c.id)); c.nao_lidas = Math.max(1, c.nao_lidas); desenharLista(); irPara('#/chat'); return; }
       if (v === 'arquivar') { await q(S.sb.from('conversas').update({ arquivada: !c.arquivada }).eq('id', c.id)); c.arquivada = !c.arquivada; toast(c.arquivada ? 'Conversa arquivada' : 'Conversa desarquivada'); desenharLista(); if (c.arquivada) irPara('#/chat'); return; }
