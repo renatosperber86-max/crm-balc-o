@@ -24,6 +24,7 @@ export const TELAS = [
   { id: 'config', nome: 'Configurações', grupo: 'conta', ic: 'config', quem: lider, dica: 'Áreas da empresa, tempo de resposta esperado e a conexão com o WhatsApp.' },
   { id: 'empresas', nome: 'Empresas', grupo: 'conta', ic: 'empresas', quem: isAdmin, semEmpresa: true, dica: 'As empresas clientes do sistema.' },
   { id: 'suporte', nome: 'Suporte', grupo: 'conta', ic: 'suporte', semEmpresa: true, dica: 'Abra um chamado quando algo não funcionar ou tiver dúvida.' },
+  { id: 'ideias', get nome() { return isAdmin() ? 'Caixa de ideias' : 'Melhorar CRM'; }, grupo: 'conta', ic: 'ideia', semEmpresa: true, dica: 'Mande ideias para melhorar o sistema, com texto, foto, PDF ou áudio. O administrador recebe tudo na caixa de ideias.' },
   { id: 'perfil', nome: 'Meu perfil', grupo: null, ic: 'perfil', semEmpresa: true },
 ];
 const GRUPOS = { atendimento: 'Atendimento', vendas: 'Vendas e operação', midia: 'Mídia', conta: 'Conta e equipe' };
@@ -134,6 +135,7 @@ async function entrar(id) {
   mostrar('app');
   try { const m = localStorage.getItem('crm-menu-mini') === '1'; $('#app').classList.toggle('mini', m && innerWidth > 900); } catch (e) {}
   desenharEu();
+  $('#btnIdeiaTxt').textContent = isAdmin() ? 'Caixa de ideias' : 'Melhorar CRM';
   await carregarEmpresas();
   await carregarBase();
   rpc('ping_presenca').catch(() => {});
@@ -175,7 +177,10 @@ export async function carregarBase() {
   ligarTempoReal();
   atualizarNotificacoes();
   contarChat();
+  contarIdeias();
 }
+// ideias novas na caixa do administrador (número no menu e no botão de cima)
+function contarIdeias() { if (isAdmin()) import('./views/ideias.js').then((m) => m.contarIdeias()).catch(() => {}); }
 
 // número de conversas não lidas no menu (minhas ou na fila)
 let tContar;
@@ -288,7 +293,7 @@ function ligarTempoReal() {
     canal.on('postgres_changes', { event: '*', schema: 'public', table: t, filter: f }, (p) => emitir(t, p));
   }
   canal.on('postgres_changes', { event: '*', schema: 'public', table: 'notificacoes', filter: `user_id=eq.${S.me.id}` }, (p) => {
-    if (p.eventType === 'INSERT') { bip(); avisoNavegador(p.new); }
+    if (p.eventType === 'INSERT') { bip(); avisoNavegador(p.new); if (p.new?.tipo === 'ideia') contarIdeias(); }
     atualizarNotificacoes();
     emitir('notificacoes', p);
   });
@@ -330,6 +335,7 @@ export function abrirLink(link) {
   if (tipo === 'chat') irPara('#/chat/' + id);
   else if (tipo === 'equipe') irPara('#/equipe/' + id);
   else if (tipo === 'chamado') irPara('#/suporte/' + id);
+  else if (tipo === 'ideia') irPara('#/ideias/' + id);
   else if (tipo === 'lembrete') irPara('#/lembretes');
 }
 $('#btnNotif').addEventListener('click', async (e) => {
@@ -410,6 +416,7 @@ function painelEu(btn) {
 }
 $('#btnEu').addEventListener('click', (e) => painelEu(e.currentTarget));
 $('#btnSuporte').addEventListener('click', () => irPara('#/suporte/novo'));
+$('#btnIdeia').addEventListener('click', () => irPara('#/ideias'));
 $('#btnAjuda').addEventListener('click', () => tour());
 
 /* ---------- organizar o menu ---------- */
