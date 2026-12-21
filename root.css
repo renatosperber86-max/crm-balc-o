@@ -1,0 +1,29 @@
+/* Root personalizado: telas editadas pelo administrador (js/root.js) */
+.root-oculto{display:none !important}
+.root-flut{position:fixed !important;z-index:35;margin:0 !important;box-shadow:var(--shadow)}
+.panel.root-flut,.k.root-flut{width:min(420px,calc(100vw - 16px));max-height:70vh;overflow:auto}
+
+/* modo editar */
+body.root-editando{padding-bottom:84px}
+body.root-editando .root-item{outline:1px dashed color-mix(in srgb,var(--accent) 55%,transparent);outline-offset:2px;cursor:pointer}
+body.root-editando .root-item:hover{outline:2px solid var(--accent)}
+body.root-editando .root-sel{outline:2px solid var(--accent) !important;box-shadow:0 0 0 5px var(--accent-soft)}
+body.root-editando .root-trocar{outline:2px dashed var(--gold,#c08a00) !important}
+body.root-editando .root-oculto-ed{opacity:.35;filter:grayscale(1);outline:2px dashed var(--bad) !important}
+body.root-editando .root-flut{cursor:move;touch-action:none}
+
+.root-ferr{position:fixed;z-index:70;display:flex;align-items:center;gap:4px;flex-wrap:wrap;max-width:calc(100vw - 16px);background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);padding:5px 6px}
+.root-ferr .rf-nome{font:600 12px var(--body);color:var(--muted);padding:0 6px;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.root-ferr button{font:600 13px var(--body);border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:7px;padding:5px 9px;cursor:pointer;white-space:nowrap}
+.root-ferr button:hover{background:var(--surface-2)}
+.root-ferr button.rf-x{background:var(--bad);border-color:var(--bad);color:#fff;font-size:15px;line-height:1;padding:5px 10px}
+
+.root-barra{position:fixed;left:0;right:0;bottom:0;z-index:75;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 14px calc(10px + env(safe-area-inset-bottom,0px));background:var(--ink);color:var(--bg);box-shadow:0 -4px 18px rgba(0,0,0,.18)}
+.root-barra .rb-t{display:flex;flex-direction:column;gap:2px}
+.root-barra .rb-t .small{opacity:.75}
+.root-barra .rb-a{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.root-barra label{display:flex;align-items:center;gap:6px}
+.root-barra select{width:auto;max-width:200px;padding:5px 8px}
+.icon-btn.root-flut,.avatar-btn.root-flut{background:var(--surface);border:1px solid var(--line)}
+body.root-editando .toast{bottom:calc(96px + env(safe-area-inset-bottom,0px))}
+@media (max-width:700px){body.root-editando{padding-bottom:150px}.root-barra .rb-a{width:100%}body.root-editando .toast{bottom:160px}}
