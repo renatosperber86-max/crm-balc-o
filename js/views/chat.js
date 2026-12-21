@@ -43,11 +43,11 @@ export default {
     tickLista = setInterval(() => { if (S.rtOk && !document.hidden) carregarLista(true); }, 60000);
   },
   mudarArg(arg) { if (arg) abrirConversa(arg); else fecharConversa(); },
-  sair() { desligar.forEach((f) => f()); desligar = []; clearInterval(tickLista); pararGravacao(true); },
+  sair() { desligar.forEach((f) => f()); desligar = []; clearInterval(tickLista); pararGravacao(true); sairOlho(); },
 };
 
 /* ---------- lista ---------- */
-const SEL_CONV = '*, cliente:clientes(id,nome,telefone,whatsapp,bloqueado,responsavel_id,obs,email,instagram,empresa_cliente,ultima_interacao,criado_em)';
+const SEL_CONV = '*, cliente:clientes(*)';
 async function carregarLista(silencioso) {
   try {
     const [lista, etq, favs] = await Promise.all([
@@ -77,6 +77,7 @@ function filtrar() {
     if (C.filtro === 'favoritas' && !C.favs.has(c.id)) return false;
     if (C.filtro === 'minhas' && c.responsavel_id !== S.me.id) return false;
     if (C.filtro === 'fixadas' && !c.fixada) return false;
+    if (C.filtro === 'salvas' && !c.salva) return false;
     if (C.filtro.startsWith('st:') && c.status !== C.filtro.slice(3)) return false;
     if (C.filtro.startsWith('etq:') && !etqsDe(c).includes(C.filtro.slice(4))) return false;
     if (C.filtro.startsWith('resp:') && c.responsavel_id !== C.filtro.slice(5)) return false;
@@ -111,11 +112,12 @@ function desenharLista() {
 }
 function itemLista(c) {
   const k = c.cliente || {}; const nome = k.nome || fmtTel(k.whatsapp) || 'Sem nome';
-  const prev = (c.ultima_msg_direcao === 'out' ? 'Você: ' : '') + (c.ultima_msg_texto || '');
+  const quemOut = !c.responsavel_id || c.responsavel_id === S.me.id ? 'Você' : (nomePessoa(c.responsavel_id).split(' ')[0] || 'Loja');
+  const prev = (c.ultima_msg_direcao === 'out' ? quemOut + ': ' : '') + (c.ultima_msg_texto || '');
   const resp = lider() && c.responsavel_id && c.responsavel_id !== S.me.id ? ` · ${esc(nomePessoa(c.responsavel_id))}` : '';
   return `<a class="ci st-${c.status}" href="#/chat/${c.id}" data-conv="${c.id}" ${C.sel === c.id ? 'aria-current="true"' : ''}>
     ${avatar(nome, null)}
-    <div class="c-main"><div class="c-l1"><span class="nm">${c.fixada ? '📌 ' : ''}${C.favs.has(c.id) ? '★ ' : ''}${esc(nome)}</span><span class="hr">${fmtQuando(c.ultima_msg_em || c.criado_em)}</span></div>
+    <div class="c-main"><div class="c-l1"><span class="nm">${c.fixada ? '📌 ' : ''}${C.favs.has(c.id) ? '★ ' : ''}${c.salva ? '💾 ' : ''}${esc(nome)}</span><span class="hr">${fmtQuando(c.ultima_msg_em || c.criado_em)}</span></div>
       <span class="tel">${esc(fmtTel(k.whatsapp || k.telefone))}</span>
       ${prev ? `<span class="pv">${esc(prev)}</span>` : ''}
       ${etqsDe(c).length ? `<div class="etqs">${chipsEtiquetas(etqsDe(c), 2)}</div>` : ''}
@@ -126,7 +128,7 @@ function cliqueFiltro(e) {
   const f = b.dataset.f;
   if (f !== 'mais') { C.filtro = f; desenharLista(); return; }
   if (!['todos', 'naolidas', 'favoritas'].includes(C.filtro)) { C.filtro = 'todos'; desenharLista(); return; }
-  const itens = [['minhas', 'Minhas conversas'], ['fixadas', 'Fixadas'], ['arquivadas', 'Arquivadas'], '-',
+  const itens = [['minhas', 'Minhas conversas'], ['fixadas', 'Fixadas'], ['salvas', 'Salvas'], ['arquivadas', 'Arquivadas'], '-',
     ...Object.entries(STATUS).map(([k, v]) => ['st:' + k, v.nome])];
   if (S.etiquetas.length) itens.push('-', ...S.etiquetas.slice(0, 30).map((e2) => ['etq:' + e2.id, 'Etiqueta: ' + e2.nome]));
   if (lider()) itens.push('-', ...S.pessoas.filter((p) => p.papel !== 'admin' && p.ativo).map((p) => ['resp:' + p.id, 'Responsável: ' + (p.nome || p.email)]));
@@ -169,12 +171,16 @@ async function abrirConversa(id) {
   box.innerHTML = `<header class="cv-h" id="cvH"></header><div id="cvAvisos"></div><div class="cv-busca" id="cvBusca" hidden></div>
     <div class="cv-msgs" id="cvMsgs" aria-live="polite"><div class="evt">Carregando mensagens…</div></div>
     <div class="cv-comp" id="cvComp"></div>`;
+  grudarNoFim($('#cvMsgs'));
   desenharCabecalho(); desenharComposer();
+  entrarOlho(id);
   await recarregarMsgs();
+  desenharPendencias();
   const c = conv(id); if (c?.nao_lidas > 0) marcarLida(c);
   if (C.det) abrirDetalhes();
 }
 function fecharConversa() {
+  sairOlho();
   C.sel = null; $('#chat')?.classList.remove('aberta', 'com-det');
   $('#chat-det')?.remove();
   const box = $('#conv'); if (box) box.innerHTML = '<div class="vazio-conv"><div class="empty"><b>Nenhuma conversa aberta</b><br>Escolha uma conversa na lista para atender.</div></div>';
@@ -200,33 +206,74 @@ async function recarregarMsgs(tudo) {
   } catch (e) { falhou(e); }
 }
 
+/* ---------- olho roxo: avisa quando um gerente ou o administrador está acompanhando a conversa ----------
+   Cada pessoa com a conversa aberta "marca presença" num canal de tempo real só dessa conversa.
+   Quando sai (fecha a conversa, troca de conversa, sai do chat ou fecha o navegador), a presença some sozinha. */
+let olho = null;
+function entrarOlho(id) {
+  if (olho?.id === id) return;
+  sairOlho();
+  if (!S.sb || !S.me) return;
+  const ch = S.sb.channel('olho-' + id, { config: { presence: { key: S.me.id } } });
+  ch.on('presence', { event: 'sync' }, desenharOlho);
+  ch.subscribe((st) => { if (st === 'SUBSCRIBED') ch.track({ id: S.me.id, papel: S.me.papel }).catch(() => {}); });
+  olho = { id, ch };
+}
+function sairOlho() {
+  if (!olho) return;
+  const ch = olho.ch; olho = null;
+  ch.untrack().catch(() => {}).finally(() => S.sb.removeChannel(ch));
+  desenharOlho();
+}
+// quem está acompanhando: gerente ou administrador com a conversa aberta, que não é o responsável por ela
+function monitorando() {
+  if (!olho || olho.id !== C.sel) return false;
+  const c = conv(C.sel);
+  return Object.values(olho.ch.presenceState()).flat()
+    .some((p) => p.id !== S.me.id && (p.papel === 'gerente' || p.papel === 'admin') && p.id !== c?.responsavel_id);
+}
+function desenharOlho() {
+  const o = $('#cvOlho'); if (!o) return;
+  const sim = monitorando();
+  o.hidden = !sim;
+  o.title = sim ? 'Conversa sendo acompanhada' : '';
+  o.setAttribute('aria-label', o.title);
+  o.setAttribute('role', sim ? 'img' : 'presentation');
+}
+
 function desenharCabecalho() {
   const c = conv(C.sel); const h = $('#cvH'); if (!c || !h) return;
   const k = c.cliente || {}; const nome = k.nome || fmtTel(k.whatsapp) || 'Sem nome';
   const podeAssumir = atende() && (!c.responsavel_id || (lider() && c.responsavel_id !== S.me.id));
   h.innerHTML = `<button class="icon-btn cv-voltar" id="cvVoltar" aria-label="Voltar para a lista">${icon('voltar')}</button>
     ${avatar(nome, null)}
-    <div class="cv-id"><span class="nm">${esc(nome)}${k.bloqueado ? ' <span class="chip bad">Bloqueado</span>' : ''}</span><span class="tel">${esc(fmtTel(k.whatsapp || k.telefone))}${c.responsavel_id && c.responsavel_id !== S.me.id ? ' · com ' + esc(nomePessoa(c.responsavel_id)) : ''}</span></div>
+    <span class="cv-olho" id="cvOlho" hidden>${icon('olho')}</span>
+    <div class="cv-id"><span class="nm">${esc(nome)}${c.salva ? ' <span class="chip" title="Conversa salva: as mídias não são apagadas">Salva</span>' : ''}${k.bloqueado ? ' <span class="chip bad">Bloqueado</span>' : ''}</span><span class="tel">${esc(fmtTel(k.whatsapp || k.telefone))}${c.responsavel_id && c.responsavel_id !== S.me.id ? ' · com ' + esc(nomePessoa(c.responsavel_id)) : ''}</span></div>
     ${podeAssumir && !c.responsavel_id ? '<button class="btn sm pri" id="cvAssumir">Assumir</button>' : ''}
     <button class="icon-btn" id="cvHist" title="Histórico do atendimento" aria-label="Histórico do atendimento">${icon('hist')}</button>
     <button class="icon-btn" id="cvBuscar" title="Buscar na conversa" aria-label="Buscar na conversa">${icon('busca')}</button>
+    <button class="icon-btn ${C.favs.has(c.id) ? 'fav-on' : ''}" id="cvFav" title="${C.favs.has(c.id) ? 'Tirar dos favoritos' : 'Favoritar conversa'}" aria-label="Favoritar conversa" aria-pressed="${C.favs.has(c.id)}">${icon('estrela')}</button>
     <button class="icon-btn" id="cvMais" title="Mais ações" aria-label="Mais ações">${icon('mais')}</button>
     <button class="stbtn st-${c.status}" id="cvStatus" title="Mudar status">${STATUS[c.status]?.nome}</button>
     <button class="icon-btn ${C.det ? 'on' : ''}" id="cvDet" title="Detalhes do contato" aria-label="Detalhes do contato" aria-pressed="${C.det}">${icon('info')}</button>`;
   $('#cvVoltar').onclick = () => irPara('#/chat');
+  desenharOlho();
   $('#cvAssumir') && ($('#cvAssumir').onclick = assumir);
   $('#cvHist').onclick = historico;
   $('#cvBuscar').onclick = abrirBusca;
+  $('#cvFav').onclick = () => alternarFavorita(c).catch(falhou);
   $('#cvMais').onclick = (e) => menuConversa(e.currentTarget);
   $('#cvStatus').onclick = mudarStatus;
   $('#cvDet').onclick = () => { C.det = !C.det; if (C.det) abrirDetalhes(); else fecharDetalhes(); desenharCabecalho(); };
   // avisos
   const av = [];
   if (!c.responsavel_id) av.push(`<div class="cv-aviso fila">Esta conversa está ${c.area_id ? 'na fila da área <b>' + esc(S.areas.find((a) => a.id === c.area_id)?.nome || '') + '</b>' : 'na fila, sem responsável'}.${atende() ? ' Assuma para atender, ou responda direto que ela fica com você.' : ''}</div>`);
+  if (lider() && c.responsavel_id && c.responsavel_id !== S.me.id) av.push(`<div class="cv-aviso olho"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><span>Você está acompanhando o atendimento de <b>${esc(nomePessoa(c.responsavel_id))}</b>. Se escrever aqui, a mensagem vai para o cliente em seu nome.</span></div>`);
   if (!S.waConta) av.push('<div class="cv-aviso">O WhatsApp ainda não está conectado. As mensagens que você enviar ficam guardadas só aqui no CRM.</div>');
   else if (!c.janela_ate || new Date(c.janela_ate) < new Date()) av.push('<div class="cv-aviso">Passaram mais de 24 horas desde a última mensagem do cliente. Pelas regras do WhatsApp, agora só dá para enviar um modelo aprovado. <button class="btn sm" id="cvModelo">Enviar modelo</button></div>');
   if (k.bloqueado) av.push('<div class="cv-aviso fila">Este contato está bloqueado. As mensagens dele não entram no CRM.</div>');
-  $('#cvAvisos').innerHTML = av.join('') + '<div id="cvAgend"></div>';
+  $('#cvAvisos').innerHTML = av.join('') + `<div id="cvPend">${C.pendConv === c.id ? C.pendHtml || '' : ''}</div>` + '<div id="cvAgend"></div>';
+  ligarPendencias();
   desenharAgendadas();
   $('#cvModelo') && ($('#cvModelo').onclick = enviarModelo);
   // composer liberado?
@@ -242,12 +289,27 @@ function bolha(m) {
   let corpo = '';
   if (m.tipo === 'texto' || m.tipo === 'modelo' || m.tipo === 'outro') corpo = `<div class="tx">${linkificar(m.texto || (m.tipo === 'outro' ? 'Mensagem não suportada' : ''))}</div>`;
   else if (m.tipo === 'localizacao') { const [la, lo] = String(m.texto || '').split(','); corpo = `<a href="https://maps.google.com/?q=${encodeURIComponent((la || '') + ',' + (lo || ''))}" target="_blank" rel="noopener">📍 Ver localização no mapa</a>`; }
-  else { corpo = htmlMidia(m.midia_path, m.midia_mime || '', m.midia_nome, m.midia_tamanho) || `<span class="muted">${m.tipo === 'figurinha' ? 'Figurinha' : 'Mídia'} indisponível</span>`; if (m.texto) corpo += `<div class="tx" style="margin-top:4px">${linkificar(m.texto)}</div>`; }
+  else { corpo = htmlMidia(m.midia_path, m.midia_mime || '', m.midia_nome, m.midia_tamanho) || (m.midia_apagada_em ? `<span class="muted">${m.tipo === 'figurinha' ? 'Figurinha apagada' : 'Mídia apagada'} automaticamente (mais de 6 meses). Salve ou favorite a conversa para guardar as próximas.</span>`
+    : `<span class="muted">${m.tipo === 'figurinha' ? 'Figurinha' : 'Mídia'} indisponível</span>`); if (m.texto) corpo += `<div class="tx" style="margin-top:4px">${linkificar(m.texto)}</div>`; }
   const autor = m.direcao === 'out' && m.autor_id && m.autor_id !== S.me.id ? `<div class="autor">${esc(nomePessoa(m.autor_id))}</div>` : '';
   return `<div class="bb ${m.direcao}" data-msg="${m.id}" id="m-${m.id}">${autor}${quote ? `<div class="quote">${esc((quote.texto || quote.midia_nome || quote.tipo).slice(0, 120))}</div>` : ''}${corpo}
     <div class="meta">${fav ? '<span class="fav" title="Favorita">★</span>' : ''}${m.tipo === 'modelo' ? '<span>modelo</span>' : ''}<span>${fmtHora(m.criado_em)}</span>${m.direcao === 'out' ? `<span class="tk ${m.status}" title="${esc(m.erro || TKN[m.status] || '')}">${TK[m.status] || ''}</span>` : ''}</div>
     ${m.direcao === 'out' && m.status === 'erro' && m.tipo !== 'modelo' ? `<div class="small" style="color:var(--bad);margin-top:4px">${esc(m.erro || 'Não foi enviada')} <button type="button" class="btn sm" data-act="reenviar">Tentar de novo</button></div>` : ''}
     <div class="acoes">${m._tmp ? '' : `<button type="button" data-act="resp" title="Responder" aria-label="Responder">${icon('responder')}</button><button type="button" data-act="fav" title="${fav ? 'Tirar dos favoritos' : 'Favoritar'}" aria-label="Favoritar">${icon('estrela')}</button>`}</div></div>`;
+}
+// Enquanto a pessoa está no fim da conversa, ela continua no fim mesmo que a área mude de tamanho
+// (painel de detalhes abrindo, foto terminando de carregar, teclado do celular).
+let obsFim = null;
+function grudarNoFim(box) {
+  if (!box) return;
+  box.dataset.fim = '1';
+  box.addEventListener('scroll', () => { box.dataset.fim = box.scrollHeight - box.scrollTop - box.clientHeight < 60 ? '1' : ''; }, { passive: true });
+  obsFim?.disconnect();
+  if (window.ResizeObserver) {
+    obsFim = new ResizeObserver(() => { if (box.dataset.fim) box.scrollTop = box.scrollHeight; });
+    obsFim.observe(box);
+  }
+  box.addEventListener('load', () => { if (box.dataset.fim) box.scrollTop = box.scrollHeight; }, true);
 }
 function desenharMensagens(rolar) {
   const box = $('#cvMsgs'); if (!box) return;
@@ -265,7 +327,7 @@ function desenharMensagens(rolar) {
   }
   box.innerHTML = out.join('') || '<div class="evt">Nenhuma mensagem ainda. Escreva abaixo para começar.</div>';
   resolverMidias(box);
-  if (rolar || perto) box.scrollTop = box.scrollHeight;
+  if (rolar || perto) { box.scrollTop = box.scrollHeight; box.dataset.fim = '1'; }
   const ant = $('#cvAntigas'); if (ant) ant.onclick = async () => { ant.disabled = true; await recarregarMsgs(true); $('#cvMsgs').scrollTop = 0; };
   box.onclick = cliqueMensagem;
 }
@@ -298,6 +360,14 @@ async function cliqueMensagem(e) {
 function desenharComposer() {
   const box = $('#cvComp');
   box.innerHTML = `<div id="cvResp"></div><div class="sug" id="cvSug" hidden role="listbox" aria-label="Respostas rápidas"></div>
+    <div class="cv-atalhos" role="toolbar" aria-label="Atalhos de venda">
+      <button type="button" data-at="produto">${icon('caixa')}Produto</button>
+      <button type="button" data-at="orcamento">${icon('doc')}Orçamento</button>
+      <button type="button" data-at="pedido">${icon('pedidos')}Pedido</button>
+      <button type="button" data-at="negocio">${icon('funil')}Funil</button>
+      <button type="button" data-at="lembrete">${icon('lembretes')}Lembrete</button>
+      <button type="button" data-at="regras">${icon('info')}Regras</button>
+    </div>
     <div class="linha" id="cvLinha">
       <button class="icon-btn" id="cvAnexo" title="Enviar arquivo do computador" aria-label="Enviar arquivo">${icon('clipe')}</button>
       <button class="icon-btn" id="cvGaleria" title="Enviar da galeria" aria-label="Enviar da galeria">${icon('pasta')}</button>
@@ -319,6 +389,7 @@ function desenharComposer() {
   $('#cvEmoji').onclick = (e) => escolherEmoji(e.currentTarget, (em) => inserirNoCursor(ta, em));
   $('#cvMic').onclick = gravar;
   $('#cvProd').onclick = enviarProduto;
+  box.querySelector('.cv-atalhos').onclick = (e) => { const b = e.target.closest('[data-at]'); if (b) atalhoVenda(b.dataset.at); };
   $('#cvAgendar').onclick = () => agendar();
   $('#cvNota').onclick = () => { C.modoNota = !C.modoNota; desenharComposer(); $('#cvTxt').focus(); };
   if (C.modoNota) { ta.placeholder = 'Nota interna: só a equipe vê. Enter para salvar'; }
@@ -338,7 +409,11 @@ let sugIdx = 0, sugLista = [];
 function sugestoes() {
   const ta = $('#cvTxt'), box = $('#cvSug');
   const antes = ta.value.slice(0, ta.selectionStart); const mt = /(^|\s)(\/\S*)$/.exec(antes);
-  if (!mt || !S.rapidas.length) { box.hidden = true; sugLista = []; return; }
+  if (mt && !S.rapidas.length) {
+    sugLista = []; box.innerHTML = '<div class="small muted" style="padding:8px 10px">Você ainda não tem mensagens rápidas. Crie as suas em <a href="#/rapidas">Mensagens rápidas</a> (ex.: /troca, /entrega, /endereco).</div>';
+    box.hidden = false; return;
+  }
+  if (!mt) { box.hidden = true; sugLista = []; return; }
   const t = mt[2].toLowerCase();
   sugLista = S.rapidas.filter((r) => r.atalho.toLowerCase().startsWith(t) || norm(r.conteudo).includes(norm(t.slice(1)))).slice(0, 8);
   if (!sugLista.length) { box.hidden = true; return; }
@@ -366,7 +441,13 @@ function msgTemporaria(dados) {
   const m = { id: 'tmp-' + uid(), _tmp: true, conversa_id: C.sel, direcao: 'out', status: 'pendente', autor_id: S.me.id, criado_em: new Date().toISOString(), tipo: 'texto', ...dados };
   C.msgs.push(m); desenharMensagens(true); return m;
 }
+const confirmouAcompanhar = new Set();
 async function enviar(dados) {
+  const c0 = conv(C.sel);
+  if (c0 && lider() && c0.responsavel_id && c0.responsavel_id !== S.me.id && !confirmouAcompanhar.has(c0.id)) {
+    if (!(await confirmar('Responder no lugar de ' + nomePessoa(c0.responsavel_id) + '?', 'Esta conversa está com ' + nomePessoa(c0.responsavel_id) + '. A mensagem vai para o cliente em seu nome. Se quiser só acompanhar, cancele.', 'Enviar mesmo assim'))) throw new Error('Envio cancelado.');
+    confirmouAcompanhar.add(c0.id);
+  }
   const id = C.sel; const tmp = msgTemporaria(dados);
   try {
     const r = await api('enviar', { conversa_id: id, ...dados });
@@ -496,6 +577,12 @@ function encaminhar() {
     toast('Encaminhada para ' + (S.areas.find((a) => a.id === d.area)?.nome || 'a área')); await recarregarConversa();
   });
 }
+// Conversas favoritas e salvas ficam fora da limpeza automática das mídias com mais de 6 meses
+async function alternarFavorita(c) {
+  if (C.favs.has(c.id)) { await q(S.sb.from('conversa_favoritas').delete().eq('user_id', S.me.id).eq('conversa_id', c.id)); C.favs.delete(c.id); toast('Conversa tirada dos favoritos'); }
+  else { await q(S.sb.from('conversa_favoritas').insert({ user_id: S.me.id, conversa_id: c.id })); C.favs.add(c.id); toast('Conversa favoritada. As mídias dela não serão apagadas.'); }
+  desenharLista(); if (C.sel === c.id) desenharCabecalho();
+}
 async function menuConversa(btn) {
   const c = conv(C.sel); const k = c.cliente || {}; const fav = C.favs.has(c.id);
   const itens = [
@@ -514,6 +601,7 @@ async function menuConversa(btn) {
     '-',
     ['fixar', c.fixada ? 'Desafixar conversa' : 'Fixar conversa', 'estrela'],
     ['favorita', fav ? 'Tirar dos favoritos' : 'Favoritar conversa', 'estrela'],
+    ['salvar', c.salva ? 'Tirar dos salvos' : 'Salvar', 'salvar'],
     ['naolida', 'Marcar como não lida', 'chat'],
     ['arquivar', c.arquivada ? 'Desarquivar conversa' : 'Arquivar conversa', 'pasta'],
     ['nome', 'Alterar nome do contato', 'editar'],
@@ -537,10 +625,11 @@ async function menuConversa(btn) {
       if (v === 'os') return (await import('./assistencia.js')).formOS(null, null, { cliente_id: c.cliente_id, conversa_id: c.id, responsavel_id: c.responsavel_id });
       if (v === 'etiquetas') return gerenciarEtiquetas(c.cliente_id, k.nome, (l) => { C.etq.set(c.cliente_id, l); desenharLista(); if (C.det) abrirDetalhes(); });
       if (v === 'fixar') { await q(S.sb.from('conversas').update({ fixada: !c.fixada }).eq('id', c.id)); c.fixada = !c.fixada; desenharLista(); return; }
-      if (v === 'favorita') {
-        if (fav) await q(S.sb.from('conversa_favoritas').delete().eq('user_id', S.me.id).eq('conversa_id', c.id)), C.favs.delete(c.id);
-        else await q(S.sb.from('conversa_favoritas').insert({ user_id: S.me.id, conversa_id: c.id })), C.favs.add(c.id);
-        desenharLista(); return;
+      if (v === 'favorita') return alternarFavorita(c);
+      if (v === 'salvar') {
+        await rpc('salvar_conversa', { p_conversa: c.id, p_salva: !c.salva }); c.salva = !c.salva;
+        toast(c.salva ? 'Conversa salva. As fotos, vídeos e áudios dela não serão apagados.' : 'Conversa tirada dos salvos');
+        desenharLista(); desenharCabecalho(); return;
       }
       if (v === 'naolida') { await q(S.sb.from('conversas').update({ nao_lidas: Math.max(1, c.nao_lidas) }).eq('id', c.id)); c.nao_lidas = Math.max(1, c.nao_lidas); desenharLista(); irPara('#/chat'); return; }
       if (v === 'arquivar') { await q(S.sb.from('conversas').update({ arquivada: !c.arquivada }).eq('id', c.id)); c.arquivada = !c.arquivada; toast(c.arquivada ? 'Conversa arquivada' : 'Conversa desarquivada'); desenharLista(); if (c.arquivada) irPara('#/chat'); return; }
@@ -597,13 +686,15 @@ async function abrirDetalhes() {
   d.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center"><h3>Detalhes do contato</h3><button class="icon-btn" id="dtX" aria-label="Fechar detalhes">${icon('x')}</button></div>
     <div style="display:flex;gap:10px;align-items:center">${avatar(nome, null, 'lg')}<div style="min-width:0"><b style="overflow-wrap:anywhere">${esc(nome)}</b><br><button class="btn sm" id="dtEd" style="margin-top:4px">Editar</button></div></div>
     <div class="sec"><span class="lbl">Telefone</span><span>${esc(fmtTel(k.whatsapp || k.telefone)) || '—'}</span>${k.email ? `<span class="small">${esc(k.email)}</span>` : ''}${k.instagram ? `<span class="small">${esc(k.instagram)}</span>` : ''}</div>
+    <div class="sec"><span class="lbl">Endereço</span>${k.endereco ? `<span class="small">${esc(k.endereco)}</span><a class="small" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(k.endereco)}" target="_blank" rel="noopener">Ver no mapa</a>` : '<span class="small muted">Não informado. Use Editar.</span>'}</div>
     <div class="sec"><span class="lbl">Responsável</span><span>${c.responsavel_id ? esc(nomePessoa(c.responsavel_id)) : 'Ninguém (na fila)'}${c.area_id ? ' · área ' + esc(S.areas.find((a) => a.id === c.area_id)?.nome || '') : ''}</span></div>
     <div class="sec"><span class="lbl">Etiquetas <button class="btn sm ghost" id="dtEtq">Gerenciar</button></span><div class="etqs">${etqsDe(c).length ? chipsEtiquetas(etqsDe(c), 20) : '<span class="small muted">Nenhuma</span>'}</div></div>
     <div class="sec"><span class="lbl">Mídia, links e documentos <button class="btn sm ghost" id="dtMidia">Ver</button></span><span class="small muted" id="dtMidiaN"></span></div>
     <div class="sec"><span class="lbl">Última interação</span><span class="small">${k.ultima_interacao ? fmtDataHora(k.ultima_interacao) : '—'}</span></div>
     <div class="sec"><span class="lbl">Anotações <button class="btn sm ghost" id="dtObs">Editar</button></span><div class="small" style="white-space:pre-wrap">${k.obs ? esc(k.obs) : '<span class="muted">Nenhuma anotação ainda.</span>'}</div></div>
-    <div class="sec"><span class="lbl">Pedidos</span><div id="dtPed" class="small muted">Carregando…</div></div>
-    <div class="sec"><span class="lbl">Lembretes</span><div id="dtLem" class="small muted">Carregando…</div></div>`;
+    <div class="sec"><span class="lbl">Pedidos <button class="btn sm ghost" data-at="pedido">+ Novo</button></span><div id="dtPed" class="small muted">Carregando…</div></div>
+    <div class="sec"><span class="lbl">Lembretes <button class="btn sm ghost" data-at="lembrete">+ Novo</button></span><div id="dtLem" class="small muted">Carregando…</div></div>`;
+  d.querySelectorAll('[data-at]').forEach((b) => { b.onclick = () => atalhoVenda(b.dataset.at); });
   $('#dtX').onclick = () => { C.det = false; fecharDetalhes(); desenharCabecalho(); };
   $('#dtEd').onclick = () => formContato(k, (r) => { if (r) { Object.assign(k, r); desenharLista(); desenharCabecalho(); abrirDetalhes(); } else { irPara('#/chat'); carregarLista(); } });
   $('#dtEtq').onclick = () => gerenciarEtiquetas(c.cliente_id, k.nome, (l) => { C.etq.set(c.cliente_id, l); desenharLista(); abrirDetalhes(); });
@@ -640,6 +731,61 @@ function novaConversa() {
 }
 
 /* ---------- produtos, agendamento ---------- */
+// Pendências deste cliente (orçamento em rascunho, lembrete atrasado, pagamento pendente)
+async function desenharPendencias() {
+  const c = conv(C.sel); if (!c) return;
+  const { buscarPendencias } = await import('../pendencias.js');
+  const l = await buscarPendencias({ cliente: c.cliente_id }).catch(() => []);
+  if (C.sel !== c.id) return;
+  C.pendConv = c.id; C.orcPend = new Map(l.filter((p) => p.orc).map((p) => [p.orc.id, p.orc]));
+  C.pendHtml = l.length ? `<div class="cv-aviso pend"><b>Pendente:</b>${l.slice(0, 3).map((p) => `<span>${esc(p.texto)}${p.orc ? ` <button type="button" class="btn sm" data-env-orc="${p.orc.id}">Enviar agora</button>` : ` <a href="${p.href}">Abrir</a>`}</span>`).join('')}</div>` : '';
+  const box = $('#cvPend'); if (box) { box.innerHTML = C.pendHtml; ligarPendencias(); }
+}
+function ligarPendencias() {
+  const box = $('#cvPend'); if (!box) return;
+  box.onclick = async (e) => {
+    const b = e.target.closest('[data-env-orc]'); if (!b) return;
+    const o = C.orcPend?.get(b.dataset.envOrc); if (!o) return;
+    b.disabled = true;
+    try {
+      const { enviarNoChat } = await import('./orcamentos.js');
+      await enviarNoChat({ ...o, conversa_id: o.conversa_id || C.sel });
+      toast(`Orçamento ${o.numero} enviado no chat`); recarregarMsgs(); desenharPendencias();
+    } catch (er) { b.disabled = false; falhou(er); }
+  };
+}
+// Regras da loja (cadastradas pelo gerente em Configurações): clique para pôr na mensagem
+async function regrasLoja() {
+  const { empresaAtual } = await import('../app.js');
+  const cfg = empresaAtual()?.config || {};
+  const l = String(cfg.regras || '').split('\n').map((x) => x.trim()).filter(Boolean);
+  const dm = cfg.desconto_max;
+  const f = abrir(`<h3>Regras da loja</h3>
+    ${l.length ? `<p class="hint">Clique numa regra para colocar na mensagem.</p><div class="list">${l.map((r, i) => `<button type="button" class="row" data-rg="${i}" style="text-align:left;width:100%;cursor:pointer;border:0;background:none;font:inherit;color:inherit"><div class="main-c"><div class="t">${esc(r)}</div></div></button>`).join('')}</div>`
+      : `<div class="empty">${lider() ? 'Nenhuma regra cadastrada ainda. Cadastre em <a href="#/config">Configurações > Regras da loja</a>.' : 'O gerente ainda não cadastrou as regras da loja.'}</div>`}
+    ${dm != null && dm !== '' ? `<p class="hint">Desconto máximo do vendedor: <b>${esc(String(dm).replace('.', ','))}%</b></p>` : ''}
+    <div class="dlg-actions"><div class="r"><button type="button" class="btn" id="f-cancel">Fechar</button></div></div>`);
+  f.onclick = (e) => {
+    const b = e.target.closest('[data-rg]'); if (!b) return;
+    const ta = $('#cvTxt'); fechar();
+    if (ta) { inserirNoCursor(ta, (ta.value && !/\s$/.test(ta.value) ? ' ' : '') + l[Number(b.dataset.rg)]); ta.dispatchEvent(new Event('input')); ta.focus(); }
+  };
+}
+// Atalhos de venda: tudo já vem com o cliente desta conversa
+async function atalhoVenda(v) {
+  const c = conv(C.sel); if (!c) return;
+  const k = c.cliente || {};
+  const ctx = { cliente_id: c.cliente_id, conversa_id: c.id, responsavel_id: c.responsavel_id || undefined };
+  const depois = () => { if (C.det) abrirDetalhes(); desenharPendencias(); };
+  try {
+    if (v === 'produto') return enviarProduto();
+    if (v === 'regras') return regrasLoja();
+    if (v === 'orcamento') return (await import('./orcamentos.js')).formOrcamento(null, () => { recarregarMsgs(); depois(); }, ctx);
+    if (v === 'pedido') return (await import('./pedidos.js')).formPedido(null, depois, ctx);
+    if (v === 'negocio') return (await import('./funil.js')).novoNegocio({ ...ctx, nomeCliente: k.nome }, depois);
+    if (v === 'lembrete') return formLembrete(null, depois, { ...ctx, nomeCliente: k.nome });
+  } catch (e) { falhou(e); }
+}
 async function enviarProduto() {
   const { escolherProduto } = await import('./produtos.js');
   escolherProduto('Enviar produto', async (p) => {
@@ -647,7 +793,10 @@ async function enviarProduto() {
     const texto = `*${p.nome}*\n${brl(p.preco)}${p.descricao ? '\n' + p.descricao : ''}`;
     try {
       if (p.foto_path) await enviar({ tipo: 'imagem', texto, midia_path: p.foto_path, midia_mime: p.foto_mime || 'image/jpeg', midia_nome: p.nome });
-      else await enviar({ tipo: 'texto', texto });
+      else {
+        if (!(await confirmar('Este produto não tem foto', 'O cliente vai receber só o nome e o preço. Peça para o gerente colocar a foto na tela Produtos. Enviar assim mesmo?', 'Enviar sem foto'))) return;
+        await enviar({ tipo: 'texto', texto });
+      }
     } catch (e) {}
   });
 }

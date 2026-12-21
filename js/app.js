@@ -4,6 +4,7 @@ import {
   S, $, $$, esc, q, rpc, buscarTudo, toast, falhou, msgErro, icon, avatarPessoa, PAPEL_NOME, PRESENCA, isAdmin, lider,
   menu, pop, fecharPop, emitir, ouvir, bip, fmtQuando, abrir, rodape, fechar, uid, nomeSeguro, ordPessoa,
 } from './core.js';
+import { rootCarregar, atualizarBarra } from './root.js';
 
 /* ---------- telas do sistema ---------- */
 export const TELAS = [
@@ -22,8 +23,10 @@ export const TELAS = [
   { id: 'logins', nome: 'Equipe e logins', grupo: 'conta', ic: 'logins', quem: lider, dica: 'Crie e gerencie os logins da equipe.' },
   { id: 'etiquetas', nome: 'Etiquetas', grupo: 'conta', ic: 'etiquetas', dica: 'As etiquetas que organizam os contatos, como "preço alto" ou "orçamento".' },
   { id: 'config', nome: 'Configurações', grupo: 'conta', ic: 'config', quem: lider, dica: 'Áreas da empresa, tempo de resposta esperado e a conexão com o WhatsApp.' },
+  { id: 'roots', nome: 'Root personalizado', grupo: 'conta', ic: 'editar', quem: isAdmin, semEmpresa: true, dica: 'Edite as telas: esconda, mude de lugar ou deixe flutuando qualquer botão, e escolha qual versão cada loja usa.' },
   { id: 'empresas', nome: 'Empresas', grupo: 'conta', ic: 'empresas', quem: isAdmin, semEmpresa: true, dica: 'As empresas clientes do sistema.' },
   { id: 'suporte', nome: 'Suporte', grupo: 'conta', ic: 'suporte', semEmpresa: true, dica: 'Abra um chamado quando algo não funcionar ou tiver dúvida.' },
+  { id: 'ideias', get nome() { return isAdmin() ? 'Caixa de ideias' : 'Melhorar CRM'; }, grupo: 'conta', ic: 'ideia', semEmpresa: true, dica: 'Mande ideias para melhorar o sistema, com texto, foto, PDF ou áudio. O administrador recebe tudo na caixa de ideias.' },
   { id: 'perfil', nome: 'Meu perfil', grupo: null, ic: 'perfil', semEmpresa: true },
 ];
 const GRUPOS = { atendimento: 'Atendimento', vendas: 'Vendas e operação', midia: 'Mídia', conta: 'Conta e equipe' };
@@ -35,10 +38,19 @@ let canal = null;
 let naoLidas = 0;
 
 /* ---------- tema ---------- */
+// [chave, nome, cor do fundo, cor de destaque] — 'claro' aparece como "Branco" (a chave antiga continua valendo)
+export const TEMAS = [['auto', 'Automático', '#f1f4f3', '#152120'], ['claro', 'Branco', '#ffffff', '#0f6b5c'], ['escuro', 'Escuro', '#152120', '#3fbfa6'], ['rosa', 'Rosa', '#fbf0f4', '#c2185b'], ['verde', 'Verde', '#e3f1e9', '#1b7f43']];
 export function aplicarTema(t) {
-  const v = t === 'claro' || t === 'escuro' ? t : '';
+  const v = TEMAS.some(([k]) => k === t && k !== 'auto') ? t : '';
   if (v) document.documentElement.dataset.tema = v; else delete document.documentElement.dataset.tema;
   try { if (v) localStorage.setItem('crm-tema', v); else localStorage.removeItem('crm-tema'); } catch (e) {}
+}
+// cor da letra das mensagens: '' = padrão do tema
+export const corValida = (c) => (/^#[0-9a-f]{6}$/i.test(c || '') ? c : '');
+export function aplicarCorMsg(c) {
+  const v = corValida(c), st = document.documentElement.style;
+  if (v) st.setProperty('--msg-ink', v); else st.removeProperty('--msg-ink');
+  try { if (v) localStorage.setItem('crm-cor-msg', v); else localStorage.removeItem('crm-cor-msg'); } catch (e) {}
 }
 
 /* ---------- inicialização e login ---------- */
@@ -129,11 +141,12 @@ async function entrar(id) {
   if (!me.ativo) { aviso('Este login foi desativado. Fale com seu gerente.'); return; }
   if (me.papel === 'pendente') { aviso('Seu login ainda não tem um papel definido. Fale com o administrador.'); return; }
   S.me = me; me.prefs = me.prefs || {};
-  aplicarTema(me.prefs.tema);
+  aplicarTema(me.prefs.tema); aplicarCorMsg(me.prefs.cor_msg);
   try { localStorage.setItem('crm-sessao-dias', String(me.prefs.sessao_dias || 7)); } catch (e) {}
   mostrar('app');
   try { const m = localStorage.getItem('crm-menu-mini') === '1'; $('#app').classList.toggle('mini', m && innerWidth > 900); } catch (e) {}
   desenharEu();
+  $('#btnIdeiaTxt').textContent = isAdmin() ? 'Caixa de ideias' : 'Melhorar CRM';
   await carregarEmpresas();
   await carregarBase();
   rpc('ping_presenca').catch(() => {});
@@ -172,10 +185,14 @@ export async function carregarBase() {
   }
   S.rapidas = await buscarTudo('mensagens_rapidas', (x) => x.eq('user_id', S.me.id), '*', 'atalho').catch(() => []);
   desenharMenu();
+  rootCarregar();
   ligarTempoReal();
   atualizarNotificacoes();
   contarChat();
+  contarIdeias();
 }
+// ideias novas na caixa do administrador (número no menu e no botão de cima)
+function contarIdeias() { if (isAdmin()) import('./views/ideias.js').then((m) => m.contarIdeias()).catch(() => {}); }
 
 // número de conversas não lidas no menu (minhas ou na fila)
 let tContar;
@@ -249,7 +266,7 @@ window.addEventListener('hashchange', rota);
 
 async function abrirTela(id, arg, forcar) {
   let t = telaPorId(id);
-  if (!t || !permitida(t)) { t = telaPorId('painel'); id = 'painel'; }
+  if (!t || !permitida(t)) { if (id && id !== 'painel') toast(t ? 'Você não tem acesso a essa tela.' : 'Essa página não existe. Abrimos o Painel.', true); t = telaPorId('painel'); id = 'painel'; }
   if (!forcar && atual.id === id && atual.mod?.mudarArg) { atual.mod.mudarArg(arg); return; }
   try { atual.mod?.sair?.(); } catch (e) {}
   const el = $('#view'); el.className = 'view-area'; el.innerHTML = '';
@@ -267,6 +284,7 @@ async function abrirTela(id, arg, forcar) {
     if (atual.id !== id) return;
     atual.mod = mod;
     await mod.render(el, arg);
+    atualizarBarra();
   } catch (e) { console.error(e); el.innerHTML = `<div class="empty">Não foi possível abrir esta tela: ${esc(msgErro(e))}</div>`; }
 }
 export const telaAtual = () => atual.id;
@@ -288,7 +306,7 @@ function ligarTempoReal() {
     canal.on('postgres_changes', { event: '*', schema: 'public', table: t, filter: f }, (p) => emitir(t, p));
   }
   canal.on('postgres_changes', { event: '*', schema: 'public', table: 'notificacoes', filter: `user_id=eq.${S.me.id}` }, (p) => {
-    if (p.eventType === 'INSERT') { bip(); avisoNavegador(p.new); }
+    if (p.eventType === 'INSERT') { bip(); avisoNavegador(p.new); if (p.new?.tipo === 'ideia') contarIdeias(); }
     atualizarNotificacoes();
     emitir('notificacoes', p);
   });
@@ -330,6 +348,7 @@ export function abrirLink(link) {
   if (tipo === 'chat') irPara('#/chat/' + id);
   else if (tipo === 'equipe') irPara('#/equipe/' + id);
   else if (tipo === 'chamado') irPara('#/suporte/' + id);
+  else if (tipo === 'ideia') irPara('#/ideias/' + id);
   else if (tipo === 'lembrete') irPara('#/lembretes');
 }
 $('#btnNotif').addEventListener('click', async (e) => {
@@ -386,7 +405,7 @@ function painelEu(btn) {
     <div class="eu-sec"><span class="lbl">Foto</span><div style="display:flex;gap:6px"><button class="btn sm" data-mi="foto">Alterar</button>${me.foto_url ? '<button class="btn sm" data-mi="semfoto">Remover</button>' : ''}</div></div>
     <div class="eu-sec"><span class="lbl">Status</span><div class="seg">${Object.entries(PRESENCA).map(([k, v]) => `<button type="button" data-mi="pres:${k}" aria-pressed="${me.presenca === k}">${v}</button>`).join('')}</div></div>
     <div class="eu linha" style="padding:0;min-width:0"><span>Som de notificação</span><label class="toggle"><input type="checkbox" data-mi="som" ${pr.som === false ? '' : 'checked'} aria-label="Som de notificação"><span></span></label></div>
-    <div class="eu-sec"><span class="lbl">Tema</span><div class="seg">${[['claro', 'Claro'], ['escuro', 'Escuro'], ['auto', 'Automático']].map(([k, v]) => `<button type="button" data-mi="tema:${k}" aria-pressed="${tema === k}">${v}</button>`).join('')}</div></div>
+    <div class="eu-sec"><span class="lbl">Tema</span><div class="temas mini">${TEMAS.map(([k, v, a, b]) => `<button type="button" class="tema-op" data-mi="tema:${k}" aria-pressed="${tema === k}" style="--a:${a};--b:${b}"><i></i>${v}</button>`).join('')}</div></div>
     <div><hr style="border:0;border-top:1px solid var(--line-2);margin:0 0 6px">
       <button class="mi" data-mi="perfil">${icon('perfil')}<span>Meu perfil</span></button>
       <button class="mi" data-mi="menu">${icon('painel')}<span>Organizar o menu</span></button>
@@ -410,6 +429,7 @@ function painelEu(btn) {
 }
 $('#btnEu').addEventListener('click', (e) => painelEu(e.currentTarget));
 $('#btnSuporte').addEventListener('click', () => irPara('#/suporte/novo'));
+$('#btnIdeia').addEventListener('click', () => irPara('#/ideias'));
 $('#btnAjuda').addEventListener('click', () => tour());
 
 /* ---------- organizar o menu ---------- */
@@ -444,10 +464,10 @@ export function preferenciasMenu() {
 export function tour() {
   const passos = [
     { sel: null, t: 'Bem-vindo ao CRM Balcão', d: 'Um passeio rápido pelas telas. Você pode pular quando quiser e rever depois pelo botão de ajuda (?) lá em cima.' },
-    ...TELAS.filter((t) => t.grupo && permitida(t) && t.dica).map((t) => ({ sel: `.nav-a[data-tela="${t.id}"]`, t: t.nome, d: t.dica })),
-    { sel: '#rt', t: 'Tempo real', d: 'Quando aparece "Tempo real ativo", as telas se atualizam sozinhas quando chega mensagem ou muda alguma coisa.' },
-    { sel: '#btnNotif', t: 'Notificações', d: 'Aqui chegam os avisos: mensagem nova, conversa transferida para você, chamado respondido.' },
-    { sel: '#btnEu', t: 'Sua conta', d: 'Troque a foto, o status (online, ocupado), o tema claro ou escuro, o som e a senha.' },
+    // só as telas do dia a dia; o resto a pessoa descobre no menu
+    ...['chat', 'contatos', 'funil', 'lembretes', 'painel'].map(telaPorId).filter((t) => t && permitida(t) && t.dica)
+      .map((t) => ({ sel: `.nav-a[data-tela="${t.id}"]`, t: t.nome, d: t.dica })),
+    { sel: '#btnAjuda', t: 'Ajuda', d: 'As outras telas estão no menu. Para ver este passeio de novo, clique aqui.' },
   ];
   let i = 0;
   const box = $('#tour'); box.hidden = false;

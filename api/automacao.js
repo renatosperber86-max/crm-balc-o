@@ -1,6 +1,7 @@
 // Automações do CRM.
 //   acao "processar": chamada a cada minuto pelo relógio do banco (e pelos navegadores com o CRM aberto).
 //     Envia mensagens agendadas, avisa clientes esperando, cria lembretes de retorno e distribui a fila.
+//     A cada 10 minutos, apaga as mídias com mais de 6 meses (menos as das conversas salvas ou favoritas).
 //     Não precisa de login: só faz o trabalho que já está vencido e devolve apenas números.
 //   acao "encerrou": chamada quando alguém encerra um atendimento; manda a pesquisa de satisfação.
 import { admin, comoUsuario, configurado, falha, corpo, quemChamou, enviarSaida } from './_comum.js';
@@ -60,5 +61,31 @@ async function processar(sb) {
       await sb.from('notificacoes').insert({ user_id: a.autor_id, empresa_id: a.empresa_id, tipo: 'alerta', titulo: 'Mensagem agendada não foi enviada', texto: String(e.message || e).slice(0, 200), link: 'chat:' + a.conversa_id });
     }
   }
+  out.midias = await limparMidias(sb);
   return out;
+}
+
+// Apaga as fotos, vídeos, áudios e documentos com mais de 6 meses das conversas que não estão
+// salvas nem favoritas. A mensagem continua no histórico, só que sem o arquivo.
+async function limparMidias(sb) {
+  const { data: pode } = await sb.rpc('pode_limpar_midias');
+  if (!pode) return 0;
+  let total = 0;
+  for (let rodada = 0; rodada < 5; rodada++) {
+    const { data: lista, error } = await sb.rpc('midias_para_limpar', { p_limite: 100 });
+    if (error) { console.error('limpar mídias', error); break; }
+    if (!lista?.length) break;
+    const arquivos = [...new Set(lista.filter((m) => m.apagar_arquivo).map((m) => m.midia_path))];
+    if (arquivos.length) {
+      const { error: e2 } = await sb.storage.from('arquivos').remove(arquivos);
+      if (e2) { console.error('limpar mídias (armazenamento)', e2); break; }
+    }
+    const { error: e3 } = await sb.from('mensagens').update({ midia_path: null, midia_apagada_em: new Date().toISOString() }).in('id', lista.map((m) => m.id));
+    if (e3) { console.error('limpar mídias (mensagens)', e3); break; }
+    total += lista.length;
+    if (lista.length < 100) break;
+    // ainda tem mais: libera a próxima rodada já no próximo minuto
+    if (rodada === 4) await sb.from('_config').update({ atualizado_em: new Date(Date.now() - 86400000).toISOString() }).eq('chave', 'ultima_limpeza_midias');
+  }
+  return total;
 }

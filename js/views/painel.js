@@ -1,6 +1,7 @@
 // Painel (dashboard)
 import { S, $, esc, rpc, q, brl, num, isoDia, fmtData, desde, duracao, lider, isAdmin, minhaEquipe, ordPessoa, nomePessoa,
   STATUS, falhou, baixarCsv, buscarTudo, PAPEL_NOME, ouvir, debounce } from '../core.js';
+import { buscarPendencias } from '../pendencias.js';
 
 const ETAPAS_ABERTAS = ['novo', 'contato', 'proposta', 'negociando'];
 let F = null; let el = null; let desligar = [];
@@ -52,18 +53,32 @@ async function atualizar(silencioso) {
   const corpo = $('#pCorpo'); if (!corpo) return;
   try {
     const pessoa = lider() ? (F.pessoa || null) : S.me.id;
-    const [m, negs, mesDados] = await Promise.all([
+    const [m, negs, mesDados, pend] = await Promise.all([
       rpc('painel_metricas', { p_empresa: S.empresaId, p_inicio: F.inicio, p_fim: F.fim, p_pessoa: pessoa, p_etiqueta: F.etiqueta || null, p_status: F.status || null }),
       buscarTudo('negocios', (x) => { x = x.eq('empresa_id', S.empresaId); return pessoa ? x.eq('responsavel_id', pessoa) : x; }, 'id,etapa,valor,fechado_em,responsavel_id'),
       dadosDoMes(pessoa),
+      buscarPendencias({ pessoa }).catch(() => []),
     ]);
+    // "Em atendimento" = toda conversa com alguém responsável que não foi encerrada
+    // (o banco só contava as marcadas como "ativo", e quase nenhuma fica assim)
+    m.em_atendimento = (m.em_atendimento || 0) + (m.aguardando_resposta || 0) + (m.aguardando_cliente || 0);
     ultimo = { m, negs, mesDados };
     corpo.innerHTML = desenhar(m, negs, pessoa) ;
     corpo.insertAdjacentHTML('afterbegin', blocoMeta(mesDados, pessoa, m));
+    corpo.insertAdjacentHTML('afterbegin', blocoPendencias(pend, pessoa));
   } catch (e) { if (!silencioso) { corpo.innerHTML = '<div class="empty">Não foi possível carregar o painel.</div>'; falhou(e); } }
 }
 
 const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
+
+// o que ficou para trás: aparece só quando tem alguma coisa
+function blocoPendencias(l, pessoa) {
+  if (!l.length) return '';
+  const max = 8;
+  return `<div class="panel pend"><div class="panel-h"><div><h3>Pendências <span class="chip gold">${l.length}</span></h3><p>O que ficou para trás nas vendas${pessoa && pessoa !== S.me.id ? ' de ' + esc(nomePessoa(pessoa)) : ''}. Resolva e ela some daqui.</p></div></div>
+    <div class="list">${l.slice(0, max).map((p) => `<a class="row pend-i${p.grave ? ' grave' : ''}" href="${p.href}"><div class="main-c"><div class="t">${esc(p.texto)}</div>${lider() && !pessoa && p.dono ? `<div class="s">${esc(nomePessoa(p.dono))}</div>` : ''}</div><span class="small muted">Abrir</span></a>`).join('')}</div>
+    ${l.length > max ? `<p class="small muted" style="margin:8px 0 0">E mais ${l.length - max}.</p>` : ''}</div>`;
+}
 function k(lb, vl, sub, cls = '') { return `<div class="k ${cls}"><div class="lb">${lb}</div><div class="vl">${vl}</div>${sub ? `<div class="sub">${sub}</div>` : ''}</div>`; }
 
 function desenhar(m, negs, pessoa) {
@@ -81,7 +96,7 @@ function desenhar(m, negs, pessoa) {
     <div><h3>${eu ? 'Sua operação' : 'Operação de ' + esc(quem)}</h3><p class="small muted" style="margin:0">${periodo}. Os pedidos contam quando são criados.</p></div>
     <div class="kgrid">
       ${k('Pedidos no período', num(m.pedidos), brl(m.pedidos_valor) + ' em pedidos válidos', 'dest')}
-      ${k(eu ? 'Em atendimento com você' : 'Em atendimento', num(m.em_atendimento), 'Conversas marcadas como ativas', 'dest good')}
+      ${k(eu ? 'Em atendimento com você' : 'Em atendimento', num(m.em_atendimento), 'Conversas com responsável, ainda abertas', 'dest good')}
       ${k(eu ? 'Esperando sua resposta' : 'Esperando resposta', num(m.aguardando_resposta), 'Cliente falou por último', 'dest gold')}
       ${k(eu ? 'Encerradas por você' : 'Encerradas', num(m.encerradas_periodo), 'Atendimentos concluídos no período', 'dest info')}
     </div>

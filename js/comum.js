@@ -65,14 +65,16 @@ export function formContato(c, onSalvo) {
     <div class="field"><label for="c-nome">Nome *</label><input id="c-nome" name="nome" required value="${esc(o.nome)}"></div>
     <div class="fields2"><div class="field"><label for="c-tel">Telefone / WhatsApp</label><input id="c-tel" name="telefone" inputmode="tel" placeholder="(47) 99999-0000" value="${esc(o.telefone)}"></div>
     <div class="field"><label for="c-email">E-mail</label><input id="c-email" name="email" type="email" value="${esc(o.email)}"></div></div>
-    <div class="fields2"><div class="field"><label for="c-emp">Empresa do contato</label><input id="c-emp" name="empresa_cliente" value="${esc(o.empresa_cliente)}"></div>
-    <div class="field"><label for="c-ig">Instagram</label><input id="c-ig" name="instagram" placeholder="@perfil" value="${esc(o.instagram)}"></div></div>
+    <div class="field"><label for="c-end">Endereço</label><input id="c-end" name="endereco" placeholder="Rua, número, bairro e cidade" autocomplete="street-address" value="${esc(o.endereco)}"></div>
+    <details ${o.empresa_cliente || o.instagram ? 'open' : ''}><summary class="small muted" style="cursor:pointer">Mais campos (empresa, Instagram)</summary>
+    <div class="fields2" style="margin-top:8px"><div class="field"><label for="c-emp">Empresa do contato</label><input id="c-emp" name="empresa_cliente" value="${esc(o.empresa_cliente)}"></div>
+    <div class="field"><label for="c-ig">Instagram</label><input id="c-ig" name="instagram" placeholder="@perfil" value="${esc(o.instagram)}"></div></div></details>
     ${lider() ? `<div class="field"><label for="c-resp">Responsável</label><select id="c-resp" name="responsavel_id"><option value="">Ninguém (fica na fila)</option>${opcoesPessoas(o.responsavel_id)}</select></div>` : ''}
     <div class="field"><label for="c-obs">Anotações</label><textarea id="c-obs" name="obs">${esc(o.obs)}</textarea></div>
     ${rodape({ excluir: !!id })}`,
   async (d) => {
     for (const k in d) d[k] = String(d[k]).trim();
-    const dados = { nome: d.nome, telefone: d.telefone, email: d.email, empresa_cliente: d.empresa_cliente, instagram: d.instagram, obs: d.obs };
+    const dados = { nome: d.nome, telefone: d.telefone, email: d.email, endereco: d.endereco, empresa_cliente: d.empresa_cliente, instagram: d.instagram, obs: d.obs };
     if (lider()) dados.responsavel_id = d.responsavel_id || null;
     else if (!id) dados.responsavel_id = S.me.id;
     if (!id) dados.empresa_id = S.empresaId;

@@ -13,7 +13,8 @@ Essas regras ficam gravadas no próprio banco de dados. Mesmo que alguém tente 
 ## Telas
 
 - **Painel**: pedidos, atendimentos, conversas esperando resposta, taxa de resolução, tempo da primeira resposta, gráfico por dia, ranking e desempenho por pessoa. Exporta para planilha (CSV) ou PDF.
-- **Chat**: conversas do WhatsApp com fotos, vídeos, áudios e documentos. Assumir da fila, transferir, encaminhar para outra área, mudar o status, etiquetas, lembretes, pedidos e ordens de serviço direto da conversa, mensagens rápidas com `/`, gravação de áudio, envio da galeria, busca, histórico, fixar, arquivar, favoritar e bloquear.
+- **Chat**: conversas do WhatsApp com fotos, vídeos, áudios e documentos. Assumir da fila, transferir, encaminhar para outra área, mudar o status, etiquetas, lembretes, pedidos e ordens de serviço direto da conversa, mensagens rápidas com `/`, gravação de áudio, envio da galeria, busca, histórico, fixar, arquivar, favoritar (estrela), salvar e bloquear.
+- **Mídias antigas**: fotos, vídeos, áudios e documentos do chat com mais de 6 meses são apagados sozinhos (a cada 10 minutos o sistema confere). As conversas **salvas** (menu ⋮, Salvar) e **favoritas** (estrela) nunca têm as mídias apagadas. Em **Configurações > Mídias antigas e conversas guardadas**, o gerente ou o administrador pode apagar a lista de salvas ou de favoritas.
 - **Chat da equipe**: conversas internas, diretas ou em grupo, com arquivos e mensagens favoritas.
 - **Contatos**: base de clientes com filtros, etiquetas, histórico, importação e exportação de planilha.
 - **Lembretes**: calendário com a agenda do dia. O sistema avisa na hora marcada.
@@ -22,7 +23,7 @@ Essas regras ficam gravadas no próprio banco de dados. Mesmo que alguém tente 
 - **Funil de vendas**: negócios por etapa.
 - **Galeria de mídia**: pastas e arquivos, privados, da equipe ou da empresa toda.
 - **Assistência**: ordens de serviço com frete e conta a pagar, e as pendências encaminhadas por outras áreas.
-- **Equipe e logins**, **Etiquetas**, **Configurações** (áreas, tempo de resposta, WhatsApp), **Empresas** e **Suporte** (chamados).
+- **Equipe e logins**, **Etiquetas**, **Configurações** (áreas, tempo de resposta, WhatsApp, conversas salvas e favoritas), **Empresas** e **Suporte** (chamados).
 - **Produtos**: catálogo com foto e preço. No chat, envia o produto com um clique; em pedidos e orçamentos, o preço já vem preenchido.
 - **Orçamentos**: monta com os itens do catálogo, gera o PDF, envia no chat e vira pedido quando o cliente aprova.
 
@@ -43,7 +44,7 @@ Essas regras ficam gravadas no próprio banco de dados. Mesmo que alguém tente 
 
 As automações (mensagens agendadas, avisos, retornos e rodízio) rodam a cada minuto pelo relógio do banco (extensões pg_cron e pg_net do Supabase). Se o relógio não puder ser ligado, elas rodam enquanto alguém estiver com o CRM aberto.
 
-- **Meu perfil**: foto, status (online, ocupado, offline), tema claro ou escuro, som, senha, verificação em duas etapas, organização do menu e tour guiado.
+- **Meu perfil**: foto, status (online, ocupado, offline), tema (automático, branco, escuro, rosa ou verde), cor da letra das mensagens, som, senha, verificação em duas etapas, organização do menu e tour guiado.
 
 ---
 

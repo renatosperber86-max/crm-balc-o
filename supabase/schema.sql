@@ -373,6 +373,15 @@ alter table public.conversas add column if not exists pesquisa_em timestamptz;
 alter table public.conversas add column if not exists auto_resposta_em timestamptz;
 alter table public.mensagens add column if not exists automatica boolean not null default false;
 
+-- ---------- versão 4: conversas salvas e limpeza automática das mídias com mais de 6 meses ----------
+alter table public.conversas add column if not exists salva boolean not null default false;
+alter table public.conversas add column if not exists salva_por uuid references public.perfis(id) on delete set null;
+alter table public.conversas add column if not exists salva_em timestamptz;
+alter table public.mensagens add column if not exists midia_apagada_em timestamptz;
+create index if not exists mensagens_midia_antiga_idx on public.mensagens(criado_em) where midia_path is not null;
+create index if not exists mensagens_midia_path_idx on public.mensagens(midia_path) where midia_path is not null;
+create index if not exists conv_fav_conversa_idx on public.conversa_favoritas(conversa_id);
+
 -- Notas internas da conversa (o cliente não vê)
 create table if not exists public.notas_internas (
   id uuid primary key default gen_random_uuid(),
@@ -1134,6 +1143,73 @@ begin
   return found;
 end $$;
 
+-- Salvar conversa: as mídias dela nunca são apagadas pela limpeza automática
+create or replace function public.salvar_conversa(p_conversa uuid, p_salva boolean) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.pode_ver_conversa(p_conversa) then raise exception 'Você não tem acesso a esta conversa.'; end if;
+  update public.conversas set salva = p_salva,
+    salva_por = case when p_salva then auth.uid() end, salva_em = case when p_salva then now() end
+  where id = p_conversa;
+end $$;
+
+-- Configurações: contar e apagar a lista de conversas salvas / favoritas (só gerente e administrador).
+-- As conversas e as mensagens continuam; elas só deixam de ser protegidas da limpeza das mídias antigas.
+create or replace function public.conversas_protegidas(p_empresa uuid, p_acao text default 'contar') returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare n int := 0;
+begin
+  if not public.lider_da_empresa(p_empresa) then raise exception 'Só o gerente ou o administrador pode fazer isso.'; end if;
+  if p_acao = 'apagar_salvas' then
+    update public.conversas c set salva = false, salva_por = null, salva_em = null
+    where c.empresa_id = p_empresa and c.salva and public.pode_ver_conversa_reg(c.empresa_id, c.responsavel_id, c.area_id);
+    get diagnostics n = row_count;
+  elsif p_acao = 'apagar_favoritas' then
+    select count(distinct f.conversa_id) into n from public.conversa_favoritas f join public.conversas c on c.id = f.conversa_id
+    where c.empresa_id = p_empresa and public.pode_ver_conversa_reg(c.empresa_id, c.responsavel_id, c.area_id);
+    delete from public.conversa_favoritas f using public.conversas c
+    where c.id = f.conversa_id and c.empresa_id = p_empresa and public.pode_ver_conversa_reg(c.empresa_id, c.responsavel_id, c.area_id);
+  elsif p_acao <> 'contar' then raise exception 'Ação desconhecida.';
+  end if;
+  return jsonb_build_object('alteradas', n,
+    'salvas', (select count(*) from public.conversas c
+      where c.empresa_id = p_empresa and c.salva and public.pode_ver_conversa_reg(c.empresa_id, c.responsavel_id, c.area_id)),
+    'favoritas', (select count(distinct f.conversa_id) from public.conversa_favoritas f join public.conversas c on c.id = f.conversa_id
+      where c.empresa_id = p_empresa and public.pode_ver_conversa_reg(c.empresa_id, c.responsavel_id, c.area_id)));
+end $$;
+
+-- Limpeza automática: mídias com mais de 6 meses de conversas que não estão salvas nem favoritas.
+-- apagar_arquivo diz se o arquivo pode sair do armazenamento (só arquivos do chat que nada mais usa:
+-- nem outra mensagem recente ou protegida, nem a galeria, nem o chat da equipe).
+create or replace function public.midias_para_limpar(p_limite int default 100)
+returns table (id uuid, midia_path text, apagar_arquivo boolean)
+language sql stable security definer set search_path = public as $$
+  select m.id, m.midia_path,
+    (m.midia_path like '%/chat/%'
+      and not exists (select 1 from public.mensagens o join public.conversas oc on oc.id = o.conversa_id
+        where o.midia_path = m.midia_path and o.id <> m.id
+          and (o.criado_em >= now() - interval '6 months' or oc.salva
+            or exists (select 1 from public.conversa_favoritas f2 where f2.conversa_id = oc.id)))
+      and not exists (select 1 from public.arquivos a where a.path = m.midia_path)
+      and not exists (select 1 from public.equipe_mensagens e where e.midia_path = m.midia_path))
+  from public.mensagens m
+  join public.conversas c on c.id = m.conversa_id
+  where m.midia_path is not null and m.criado_em < now() - interval '6 months'
+    and not c.salva
+    and not exists (select 1 from public.conversa_favoritas f where f.conversa_id = c.id)
+  order by m.criado_em
+  limit greatest(1, least(p_limite, 500))
+$$;
+
+-- A limpeza roda no máximo a cada 10 minutos
+create or replace function public.pode_limpar_midias() returns boolean
+language plpgsql security definer set search_path = public as $$
+begin
+  insert into public._config (chave, valor, atualizado_em) values ('ultima_limpeza_midias', '', now() - interval '1 day') on conflict (chave) do nothing;
+  update public._config set atualizado_em = now() where chave = 'ultima_limpeza_midias' and atualizado_em < now() - interval '10 minutes';
+  return found;
+end $$;
+
 -- Chamado pelo relógio do banco (pg_cron) a cada minuto
 create or replace function public.disparar_automacoes() returns void
 language plpgsql security definer set search_path = public as $$
@@ -1613,14 +1689,16 @@ begin
     'abrir_conversa(uuid)','assumir_conversa(uuid)','transferir_conversa(uuid,uuid)','mudar_status_conversa(uuid,text)',
     'encaminhar_conversa(uuid,uuid,text,int)','resolver_encaminhamento(uuid,text)','criar_conversa_equipe(uuid,text,text,uuid[])',
     'membros_grupo(uuid,uuid[],uuid[])','painel_metricas(uuid,date,date,uuid,uuid,text)','notificar(uuid,uuid,text,text,text,text)',
-    'transferir_carteira(uuid,uuid,boolean)','transferir_contatos(uuid[],uuid)','salvar_config(uuid,jsonb)','registrar_url_automacao(text)'] loop
+    'transferir_carteira(uuid,uuid,boolean)','transferir_contatos(uuid[],uuid)','salvar_config(uuid,jsonb)','registrar_url_automacao(text)',
+    'salvar_conversa(uuid,boolean)','conversas_protegidas(uuid,text)'] loop
     execute format('revoke all on function public.%s from public, anon', f);
     execute format('grant execute on function public.%s to authenticated, service_role', f);
   end loop;
   -- notificar só é usada por dentro do banco
   execute 'revoke all on function public.notificar(uuid,uuid,text,text,text,text) from authenticated';
   -- estas só o servidor (e o próprio banco) usam
-  foreach f in array array['distribuir(uuid)','pode_processar()','disparar_automacoes()','processar_alertas()','processar_retornos()','distribuir_fila()'] loop
+  foreach f in array array['distribuir(uuid)','pode_processar()','disparar_automacoes()','processar_alertas()','processar_retornos()','distribuir_fila()',
+    'midias_para_limpar(int)','pode_limpar_midias()'] loop
     execute format('revoke all on function public.%s from public, anon, authenticated', f);
     execute format('grant execute on function public.%s to service_role', f);
   end loop;
@@ -1667,6 +1745,105 @@ exception when others then
 end $arq$;
 
 -- =====================================================================
+-- 6b. VENDA LIGADA E ENDEREÇO (dez/2026)
+--     O orçamento e o pedido andam junto com o negócio do funil:
+--     criar orçamento  -> o cliente aparece no funil (etapa "Contato")
+--     enviar orçamento -> o negócio vai para "Proposta" com o valor do orçamento
+--     criar pedido     -> o negócio vai para "Ganho" (venda fechada)
+--     cancelar pedido  -> o negócio vai para "Perdido"
+--     O funil só anda para a frente sozinho; voltar etapa é sempre à mão.
+-- =====================================================================
+alter table public.clientes add column if not exists endereco text default '';
+alter table public.negocios add column if not exists atualizado_em timestamptz not null default now();
+alter table public.orcamentos add column if not exists negocio_id uuid references public.negocios(id) on delete set null;
+alter table public.pedidos add column if not exists negocio_id uuid references public.negocios(id) on delete set null;
+create index if not exists orcamentos_negocio_idx on public.orcamentos(negocio_id);
+create index if not exists pedidos_negocio_idx on public.pedidos(negocio_id);
+
+-- posição de cada etapa, para o funil só andar para a frente sozinho
+create or replace function public.ordem_etapa(p text) returns int
+language sql immutable as $$
+  select case p when 'novo' then 1 when 'contato' then 2 when 'proposta' then 3 when 'negociando' then 4 when 'ganho' then 5 when 'perdido' then 5 else 0 end
+$$;
+
+-- negócio aberto do cliente (ou um novo, se não houver)
+create or replace function public.negocio_da_venda(p_empresa uuid, p_cliente uuid, p_resp uuid, p_titulo text, p_valor numeric, p_etapa text) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare nid uuid;
+begin
+  select id into nid from public.negocios
+    where empresa_id = p_empresa and cliente_id = p_cliente and etapa not in ('ganho','perdido')
+    order by criado_em desc limit 1;
+  if nid is null then
+    insert into public.negocios (empresa_id, responsavel_id, cliente_id, titulo, valor, etapa, fechado_em)
+    values (p_empresa, p_resp, p_cliente, coalesce(nullif(left(p_titulo, 200), ''), 'Venda'), coalesce(p_valor, 0), p_etapa,
+            case when p_etapa in ('ganho','perdido') then current_date end)
+    returning id into nid;
+  end if;
+  return nid;
+end $$;
+
+-- move o negócio para a etapa, se ela estiver mais à frente
+create or replace function public.avancar_negocio(p_negocio uuid, p_etapa text, p_valor numeric) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  update public.negocios set
+    etapa = case when public.ordem_etapa(p_etapa) > public.ordem_etapa(etapa) then p_etapa else etapa end,
+    valor = case when coalesce(p_valor, 0) > 0 then p_valor else valor end,
+    fechado_em = case when p_etapa in ('ganho','perdido') and public.ordem_etapa(p_etapa) > public.ordem_etapa(etapa) then current_date else fechado_em end
+  where id = p_negocio and etapa not in ('ganho','perdido');
+end $$;
+
+create or replace function public.orcamento_no_funil() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.cliente_id is null then return new; end if;
+  if new.negocio_id is null then
+    new.negocio_id := public.negocio_da_venda(new.empresa_id, new.cliente_id, new.responsavel_id,
+      coalesce(new.itens->0->>'descricao', 'Orçamento nº ' || new.numero), new.total, 'contato');
+  end if;
+  if new.status = 'enviado' then perform public.avancar_negocio(new.negocio_id, 'proposta', new.total);
+  elsif new.status = 'rascunho' then perform public.avancar_negocio(new.negocio_id, 'contato', new.total);
+  end if;
+  return new;
+end $$;
+drop trigger if exists venda_ligada on public.orcamentos;
+create trigger venda_ligada before insert or update of status, total, cliente_id on public.orcamentos
+  for each row execute function public.orcamento_no_funil();
+
+create or replace function public.pedido_no_funil() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.cliente_id is null then return new; end if;
+  if tg_op = 'INSERT' then
+    if new.negocio_id is null then
+      new.negocio_id := public.negocio_da_venda(new.empresa_id, new.cliente_id, new.responsavel_id, new.produto, new.total, 'ganho');
+    end if;
+    if new.status <> 'cancelado' then perform public.avancar_negocio(new.negocio_id, 'ganho', new.total); end if;
+  elsif new.status = 'cancelado' and old.status <> 'cancelado' and new.negocio_id is not null then
+    update public.negocios set etapa = 'perdido', fechado_em = current_date where id = new.negocio_id and etapa = 'ganho';
+  end if;
+  return new;
+end $$;
+drop trigger if exists venda_ligada on public.pedidos;
+create trigger venda_ligada before insert or update of status on public.pedidos
+  for each row execute function public.pedido_no_funil();
+
+-- negócio parado: guarda quando mudou por último
+create or replace function public.negocio_tocado() returns trigger
+language plpgsql as $$ begin new.atualizado_em := now(); return new; end $$;
+drop trigger if exists negocio_tocado on public.negocios;
+create trigger negocio_tocado before update on public.negocios for each row execute function public.negocio_tocado();
+
+do $$
+declare f text;
+begin
+  foreach f in array array['negocio_da_venda(uuid,uuid,uuid,text,numeric,text)','avancar_negocio(uuid,text,numeric)'] loop
+    execute format('revoke all on function public.%s from public, anon, authenticated', f);
+  end loop;
+end $$;
+
+-- =====================================================================
 -- 7. TEMPO REAL (as telas se atualizam sozinhas)
 -- =====================================================================
 do $$
@@ -1679,6 +1856,101 @@ begin
     end;
   end loop;
 end $$;
+
+-- =====================================================================
+-- 7a. MELHORAR CRM (caixa de ideias)
+-- Qualquer pessoa da equipe manda uma ideia para o administrador, com
+-- texto, fotos, PDF ou áudio gravado na hora. Só quem mandou e o
+-- administrador conseguem ver. Os anexos ficam numa pasta própria
+-- ("ideias"), separada dos arquivos das lojas.
+-- =====================================================================
+create table if not exists public.ideias (
+  id uuid primary key default gen_random_uuid(),
+  autor_id uuid references public.perfis(id) on delete set null,
+  empresa_id uuid references public.empresas(id) on delete set null,
+  -- guardados no momento do envio: continuam aparecendo mesmo se a pessoa
+  -- mudar de cargo, sair da loja ou o login for apagado
+  autor_nome text not null default '',
+  autor_papel text not null default '',
+  empresa_nome text not null default '',
+  texto text not null default '',
+  anexos jsonb not null default '[]'::jsonb,   -- [{path, nome, mime, tamanho}]
+  status text not null default 'nova' check (status in ('nova','lida','arquivada')),
+  criado_em timestamptz not null default now()
+);
+create index if not exists ideias_status_idx on public.ideias(status, criado_em desc);
+create index if not exists ideias_autor_idx on public.ideias(autor_id, criado_em desc);
+
+-- preenche quem mandou (nome, cargo e loja) e avisa os administradores
+create or replace function public.ao_criar_ideia() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare p public.perfis;
+begin
+  select * into p from public.perfis where id = auth.uid();
+  new.autor_id := auth.uid();
+  new.empresa_id := p.empresa_id;
+  new.autor_nome := coalesce(nullif(p.nome, ''), p.email, '');
+  new.autor_papel := coalesce(p.papel, '');
+  new.empresa_nome := coalesce((select nome from public.empresas where id = p.empresa_id), '');
+  new.status := 'nova';
+  new.criado_em := now();
+  return new;
+end $$;
+drop trigger if exists ao_criar_ideia on public.ideias;
+create trigger ao_criar_ideia before insert on public.ideias for each row execute function public.ao_criar_ideia();
+
+create or replace function public.avisar_ideia() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  insert into public.notificacoes (user_id, empresa_id, tipo, titulo, texto, link)
+  select p.id, null, 'ideia', 'Ideia para o CRM: ' || new.autor_nome || coalesce(nullif(' · ' || new.empresa_nome, ' · '), ''),
+    left(coalesce(nullif(new.texto, ''), case when jsonb_array_length(new.anexos) > 0 then 'Mandou ' || jsonb_array_length(new.anexos) || ' anexo(s)' else '' end), 200),
+    'ideia:' || new.id
+  from public.perfis p where p.papel = 'admin' and p.ativo and p.id <> coalesce(new.autor_id, '00000000-0000-0000-0000-000000000000'::uuid);
+  return new;
+end $$;
+drop trigger if exists avisar_ideia on public.ideias;
+create trigger avisar_ideia after insert on public.ideias for each row execute function public.avisar_ideia();
+revoke all on function public.ao_criar_ideia() from public, anon, authenticated;
+revoke all on function public.avisar_ideia() from public, anon, authenticated;
+
+-- regras: quem mandou vê as próprias; o administrador vê, marca e apaga todas
+alter table public.ideias enable row level security;
+revoke all on public.ideias from anon, authenticated;
+drop policy if exists ideias_ver on public.ideias;
+create policy ideias_ver on public.ideias for select to authenticated
+  using (autor_id = auth.uid() or public.meu_papel() = 'admin');
+drop policy if exists ideias_enviar on public.ideias;
+create policy ideias_enviar on public.ideias for insert to authenticated
+  with check (public.meu_papel() in ('admin','gerente','funcionario'));
+drop policy if exists ideias_marcar on public.ideias;
+create policy ideias_marcar on public.ideias for update to authenticated
+  using (public.meu_papel() = 'admin') with check (public.meu_papel() = 'admin');
+drop policy if exists ideias_apagar on public.ideias;
+create policy ideias_apagar on public.ideias for delete to authenticated
+  using (public.meu_papel() = 'admin');
+grant select, insert, delete on public.ideias to authenticated;
+grant update (status) on public.ideias to authenticated;
+
+-- anexos das ideias: pasta privada, até 25 MB por arquivo.
+-- A primeira pasta do caminho é o id de quem mandou.
+do $ide$
+begin
+  insert into storage.buckets (id, name, public, file_size_limit) values ('ideias', 'ideias', false, 26214400)
+    on conflict (id) do update set public = false, file_size_limit = 26214400;
+  drop policy if exists "ideias enviar" on storage.objects;
+  create policy "ideias enviar" on storage.objects for insert to authenticated
+    with check (bucket_id = 'ideias' and (storage.foldername(name))[1] = auth.uid()::text);
+  drop policy if exists "ideias ver" on storage.objects;
+  create policy "ideias ver" on storage.objects for select to authenticated
+    using (bucket_id = 'ideias' and ((storage.foldername(name))[1] = auth.uid()::text or public.meu_papel() = 'admin'));
+  drop policy if exists "ideias apagar" on storage.objects;
+  create policy "ideias apagar" on storage.objects for delete to authenticated
+    using (bucket_id = 'ideias' and ((storage.foldername(name))[1] = auth.uid()::text or public.meu_papel() = 'admin'));
+  insert into public._instalacao values ('ideias', 'ok') on conflict (chave) do update set valor = 'ok';
+exception when others then
+  insert into public._instalacao values ('ideias', sqlerrm) on conflict (chave) do update set valor = excluded.valor;
+end $ide$;
 
 -- =====================================================================
 -- 7b. RELÓGIO DAS AUTOMAÇÕES (a cada minuto: mensagens agendadas, alertas,
@@ -1704,6 +1976,6 @@ revoke all on public._instalacao from anon, authenticated;
 select case when (select valor from public._instalacao where chave = 'arquivos') <> 'ok'
   then 'Banco atualizado, MAS as regras de arquivos não foram criadas: ' || coalesce((select valor from public._instalacao where chave = 'arquivos'), '?') || '. Mande um print disso para o suporte.'
   when (select valor from public._instalacao where chave = 'relogio') <> 'ok'
-  then 'Tudo certo! Banco do CRM Balcão atualizado (versão 3). Obs.: o relógio automático não ligou, então as automações rodam enquanto alguém estiver com o CRM aberto.'
-  else 'Tudo certo! Banco do CRM Balcão atualizado (versão 3), com o relógio das automações ligado.'
+  then 'Tudo certo! Banco do CRM Balcão atualizado (versão 4). Obs.: o relógio automático não ligou, então as automações rodam enquanto alguém estiver com o CRM aberto.'
+  else 'Tudo certo! Banco do CRM Balcão atualizado (versão 4), com o relógio das automações ligado.'
   end as resultado;
