@@ -130,6 +130,32 @@ textarea{min-height:80px;resize:vertical}
   .view-area{padding:14px}
 }
 @media (max-width:520px){ #btnSuporte{display:none} .topbar{padding:8px 10px;gap:6px} }
+/* botão Melhorar CRM e caixa de ideias */
+.ideia-btn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--accent);background:var(--accent-soft);color:var(--accent);font:600 13px var(--body);padding:6px 12px;border-radius:999px;cursor:pointer;white-space:nowrap;position:relative;margin-right:4px}
+.ideia-btn:hover{background:var(--accent);color:var(--accent-ink)}
+.ideia-btn svg{width:18px;height:18px}
+.ideia-btn b{background:var(--bad);color:#fff;font-size:10px;line-height:16px;min-width:16px;padding:0 4px;border-radius:999px}
+@media (max-width:700px){ .ideia-btn span{display:none} .ideia-btn{padding:6px 8px} .ideia-btn b{position:absolute;top:-4px;right:-4px} }
+.ideia-form{max-width:720px}
+.ideia-acoes{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.ideia-acoes>span{display:inline-flex;gap:8px;align-items:center;flex-wrap:wrap}
+.ideia-grav{flex:none;padding:6px 4px}
+.ideia-pend{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+.ideia-p{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;padding:6px 6px 6px 10px;background:var(--surface-2);max-width:100%}
+.ideia-p img{width:64px;height:64px;object-fit:cover;border-radius:6px}
+.ideia-p audio{max-width:240px;height:36px}
+.ideia-lista{display:flex;flex-direction:column;gap:12px;max-width:860px}
+.ideia{display:flex;flex-direction:column;gap:10px}
+.ideia.nova{border-left:4px solid var(--gold)}
+.ideia.destaque{outline:2px solid var(--accent);outline-offset:2px}
+.ideia-h{display:flex;align-items:center;gap:10px;justify-content:space-between}
+.ideia-txt{white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px}
+.ideia-anexos{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-start}
+.ideia-anexos img{width:140px;height:140px;object-fit:cover;border-radius:8px;border:1px solid var(--line);display:block}
+.ideia-anexos audio{max-width:100%;width:320px}
+.ideia-anexos video{max-width:320px;border-radius:8px}
+.ideia-anexos .doc{display:flex;gap:8px;align-items:center;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);text-decoration:none;color:var(--ink);font-size:13px}
+.ideia-btns{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
 
 /* ---------- peças comuns ---------- */
 .bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px}

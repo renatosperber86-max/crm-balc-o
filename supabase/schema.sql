@@ -1858,6 +1858,101 @@ begin
 end $$;
 
 -- =====================================================================
+-- 7a. MELHORAR CRM (caixa de ideias)
+-- Qualquer pessoa da equipe manda uma ideia para o administrador, com
+-- texto, fotos, PDF ou áudio gravado na hora. Só quem mandou e o
+-- administrador conseguem ver. Os anexos ficam numa pasta própria
+-- ("ideias"), separada dos arquivos das lojas.
+-- =====================================================================
+create table if not exists public.ideias (
+  id uuid primary key default gen_random_uuid(),
+  autor_id uuid references public.perfis(id) on delete set null,
+  empresa_id uuid references public.empresas(id) on delete set null,
+  -- guardados no momento do envio: continuam aparecendo mesmo se a pessoa
+  -- mudar de cargo, sair da loja ou o login for apagado
+  autor_nome text not null default '',
+  autor_papel text not null default '',
+  empresa_nome text not null default '',
+  texto text not null default '',
+  anexos jsonb not null default '[]'::jsonb,   -- [{path, nome, mime, tamanho}]
+  status text not null default 'nova' check (status in ('nova','lida','arquivada')),
+  criado_em timestamptz not null default now()
+);
+create index if not exists ideias_status_idx on public.ideias(status, criado_em desc);
+create index if not exists ideias_autor_idx on public.ideias(autor_id, criado_em desc);
+
+-- preenche quem mandou (nome, cargo e loja) e avisa os administradores
+create or replace function public.ao_criar_ideia() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare p public.perfis;
+begin
+  select * into p from public.perfis where id = auth.uid();
+  new.autor_id := auth.uid();
+  new.empresa_id := p.empresa_id;
+  new.autor_nome := coalesce(nullif(p.nome, ''), p.email, '');
+  new.autor_papel := coalesce(p.papel, '');
+  new.empresa_nome := coalesce((select nome from public.empresas where id = p.empresa_id), '');
+  new.status := 'nova';
+  new.criado_em := now();
+  return new;
+end $$;
+drop trigger if exists ao_criar_ideia on public.ideias;
+create trigger ao_criar_ideia before insert on public.ideias for each row execute function public.ao_criar_ideia();
+
+create or replace function public.avisar_ideia() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  insert into public.notificacoes (user_id, empresa_id, tipo, titulo, texto, link)
+  select p.id, null, 'ideia', 'Ideia para o CRM: ' || new.autor_nome || coalesce(nullif(' · ' || new.empresa_nome, ' · '), ''),
+    left(coalesce(nullif(new.texto, ''), case when jsonb_array_length(new.anexos) > 0 then 'Mandou ' || jsonb_array_length(new.anexos) || ' anexo(s)' else '' end), 200),
+    'ideia:' || new.id
+  from public.perfis p where p.papel = 'admin' and p.ativo and p.id <> coalesce(new.autor_id, '00000000-0000-0000-0000-000000000000'::uuid);
+  return new;
+end $$;
+drop trigger if exists avisar_ideia on public.ideias;
+create trigger avisar_ideia after insert on public.ideias for each row execute function public.avisar_ideia();
+revoke all on function public.ao_criar_ideia() from public, anon, authenticated;
+revoke all on function public.avisar_ideia() from public, anon, authenticated;
+
+-- regras: quem mandou vê as próprias; o administrador vê, marca e apaga todas
+alter table public.ideias enable row level security;
+revoke all on public.ideias from anon, authenticated;
+drop policy if exists ideias_ver on public.ideias;
+create policy ideias_ver on public.ideias for select to authenticated
+  using (autor_id = auth.uid() or public.meu_papel() = 'admin');
+drop policy if exists ideias_enviar on public.ideias;
+create policy ideias_enviar on public.ideias for insert to authenticated
+  with check (public.meu_papel() in ('admin','gerente','funcionario'));
+drop policy if exists ideias_marcar on public.ideias;
+create policy ideias_marcar on public.ideias for update to authenticated
+  using (public.meu_papel() = 'admin') with check (public.meu_papel() = 'admin');
+drop policy if exists ideias_apagar on public.ideias;
+create policy ideias_apagar on public.ideias for delete to authenticated
+  using (public.meu_papel() = 'admin');
+grant select, insert, delete on public.ideias to authenticated;
+grant update (status) on public.ideias to authenticated;
+
+-- anexos das ideias: pasta privada, até 25 MB por arquivo.
+-- A primeira pasta do caminho é o id de quem mandou.
+do $ide$
+begin
+  insert into storage.buckets (id, name, public, file_size_limit) values ('ideias', 'ideias', false, 26214400)
+    on conflict (id) do update set public = false, file_size_limit = 26214400;
+  drop policy if exists "ideias enviar" on storage.objects;
+  create policy "ideias enviar" on storage.objects for insert to authenticated
+    with check (bucket_id = 'ideias' and (storage.foldername(name))[1] = auth.uid()::text);
+  drop policy if exists "ideias ver" on storage.objects;
+  create policy "ideias ver" on storage.objects for select to authenticated
+    using (bucket_id = 'ideias' and ((storage.foldername(name))[1] = auth.uid()::text or public.meu_papel() = 'admin'));
+  drop policy if exists "ideias apagar" on storage.objects;
+  create policy "ideias apagar" on storage.objects for delete to authenticated
+    using (bucket_id = 'ideias' and ((storage.foldername(name))[1] = auth.uid()::text or public.meu_papel() = 'admin'));
+  insert into public._instalacao values ('ideias', 'ok') on conflict (chave) do update set valor = 'ok';
+exception when others then
+  insert into public._instalacao values ('ideias', sqlerrm) on conflict (chave) do update set valor = excluded.valor;
+end $ide$;
+
+-- =====================================================================
 -- 7b. RELÓGIO DAS AUTOMAÇÕES (a cada minuto: mensagens agendadas, alertas,
 --     retornos e fila). Usa as extensões pg_cron e pg_net do Supabase.
 --     Se não der para ligar aqui, as automações rodam enquanto alguém
