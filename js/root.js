@@ -8,6 +8,9 @@
 import { S, $, $$, esc, norm, q, toast, falhou, isAdmin, menu } from './core.js';
 import { telaAtual, irPara, TELAS, empresaAtual } from './app.js';
 
+// o visual do modo editar fica em root.css (carregado daqui para não mexer no index.html)
+if (!document.querySelector('link[href="root.css"]')) { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'root.css'; document.head.append(l); }
+
 export const R = { roots: [], semTabela: false, editando: null, sel: null, trocando: null, status: '' };
 
 /* ---------- o que pode ser editado ---------- */
