@@ -8,7 +8,7 @@ let el, lista = [];
 export default {
   async render(root) {
     el = root;
-    el.innerHTML = `<div class="bar"><div><h2>Produtos</h2><p class="sub">O catálogo com foto e preço. No chat, envie um produto com um clique; nos pedidos e orçamentos, o preço já vem preenchido.</p></div>
+    el.innerHTML = `<div class="bar"><div><h2>Produtos</h2><p class="sub">Os produtos da loja. No chat, envie um produto com um clique (com foto, se tiver); nos pedidos e orçamentos, o preço já vem preenchido.</p></div>
       <div class="bar-r">${lider() ? `<button class="btn pri" id="pdNovo">${icon('mais2')}Novo produto</button>` : ''}</div></div>
       <div class="panel" style="margin-bottom:14px"><div class="filtros" style="margin:0">
         <div class="field" style="flex:2"><label for="prB">Buscar</label><input type="search" id="prB" placeholder="Nome ou código"></div>
@@ -37,7 +37,7 @@ function desenhar() {
   if (!lista.length) { box.innerHTML = `<div class="empty">Nenhum produto cadastrado ainda.${lider() ? ' Clique em <b>Novo produto</b> e coloque foto, preço e descrição.' : ' Peça para o seu gerente cadastrar.'}</div>`; return; }
   box.innerHTML = l.length ? `<div class="pick" style="grid-template-columns:repeat(auto-fill,minmax(200px,1fr));max-height:none">${l.map((p) => `
     <button type="button" data-pr="${p.id}" style="align-items:stretch;text-align:left;padding:8px;cursor:${lider() ? 'pointer' : 'default'}">
-      ${p.foto_path ? `<img data-path="${esc(p.foto_path)}" alt="" style="height:140px">` : `<span class="ic" style="height:140px">${icon('pedidos')}</span>`}
+      ${p.foto_path ? `<img data-path="${esc(p.foto_path)}" alt="" style="height:140px">` : `<span class="ic sem-foto" style="height:140px">${icon('camera')}<small>${lider() ? 'Sem foto: clique para adicionar' : 'Sem foto'}</small></span>`}
       <b style="font-size:14px;white-space:normal">${esc(p.nome)}</b>
       <span class="small muted">${esc([p.codigo, p.categoria].filter(Boolean).join(' · '))}${p.ativo ? '' : ' · inativo'}</span>
       <b style="font-size:16px;color:var(--accent)">${brl(p.preco)}</b></button>`).join('')}</div>` : '<div class="empty">Nenhum produto com esses filtros.</div>';
@@ -84,7 +84,7 @@ export async function escolherProduto(titulo, onEscolher) {
   let busca = '';
   const grade = () => {
     const l = ps.filter((p) => !busca || norm(p.nome + ' ' + p.codigo + ' ' + p.categoria).includes(norm(busca)));
-    return l.length ? `<div class="pick" style="grid-template-columns:repeat(auto-fill,minmax(150px,1fr))">${l.map((p) => `<button type="button" data-p="${p.id}">${p.foto_path ? `<img data-path="${esc(p.foto_path)}" alt="">` : `<span class="ic">${icon('pedidos')}</span>`}<span title="${esc(p.nome)}">${esc(p.nome)}</span><b>${brl(p.preco)}</b></button>`).join('')}</div>`
+    return l.length ? `<div class="pick" style="grid-template-columns:repeat(auto-fill,minmax(150px,1fr))">${l.map((p) => `<button type="button" data-p="${p.id}">${p.foto_path ? `<img data-path="${esc(p.foto_path)}" alt="">` : `<span class="ic sem-foto">${icon('camera')}<small>Sem foto</small></span>`}<span title="${esc(p.nome)}">${esc(p.nome)}</span><b>${brl(p.preco)}</b></button>`).join('')}</div>`
       : `<div class="empty">${ps.length ? 'Nenhum produto encontrado.' : 'O catálogo está vazio. O gerente cadastra os produtos na tela Produtos.'}</div>`;
   };
   const f = abrir(`<div class="dlg-h"><h3>${esc(titulo)}</h3></div><input type="search" id="epB" placeholder="Buscar produto" aria-label="Buscar produto"><div id="epG">${grade()}</div>

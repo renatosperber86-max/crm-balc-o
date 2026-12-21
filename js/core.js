@@ -90,6 +90,7 @@ const IC = {
   rapidas: '<path d="M13 3 4 14h7l-1 7 9-11h-7z"/>',
   pedidos: '<path d="M6 7h12l-1 13H7zM9 7a3 3 0 0 1 6 0"/>',
   funil: '<path d="M3 4h18l-7 9v6l-4 2v-8z"/>',
+  camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
   galeria: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/>',
   assistencia: '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/>',
   logins: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',

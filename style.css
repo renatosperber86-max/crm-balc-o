@@ -441,3 +441,28 @@ dialog::backdrop{background:rgba(5,15,13,.5)}
 .cv-comp textarea.modo-nota{background:#fff4c2;color:#3d3000;border-color:#d9b300}
 :root[data-tema="escuro"] .cv-comp textarea.modo-nota{background:#3a3210;color:#f3e7b0}
 @media (max-width:760px){#cvAgendar,#cvProd{display:none}}
+
+/* ---------- ajustes do teste com clientes e vendedores (dez/2026) ---------- */
+/* atalhos de venda em cima da caixa de mensagem */
+.cv-atalhos{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding:0 2px}
+.cv-atalhos::-webkit-scrollbar{display:none}
+.cv-atalhos button{flex:none;display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);background:var(--surface);color:var(--muted);border-radius:999px;padding:4px 10px;font:600 12px var(--body);cursor:pointer}
+.cv-atalhos button:hover{color:var(--accent);border-color:var(--accent)}
+.cv-atalhos svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+/* aviso de quem está só acompanhando a conversa */
+.cv-aviso.olho{background:var(--surface-2);color:var(--ink)}
+.cv-aviso.olho svg{width:18px;height:18px;flex:none;fill:none;stroke:var(--olho,#7c3aed);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.cv-aviso.olho span{flex:1;min-width:0}
+/* produto sem foto: câmera em vez do ícone que parecia lixeira */
+.pick .ic.sem-foto{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px}
+.pick .ic.sem-foto svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;opacity:.7}
+.pick .ic.sem-foto small{font-size:11px;font-weight:500}
+/* cabeçalho da conversa com o painel de detalhes aberto: esconde os botões que também estão no menu ⋮ */
+.cv-h{min-width:0;overflow:hidden}
+@media (max-width:1500px){.chat.com-det .cv-h #cvHist,.chat.com-det .cv-h #cvBuscar{display:none}}
+/* calendário: colunas sempre do mesmo tamanho e título que não corta */
+.cal{grid-template-columns:repeat(7,minmax(0,1fr))}
+.cal-h{flex-wrap:wrap}
+.cal-h h3{white-space:nowrap}
+/* funil no celular: uma coluna por vez, deslizando para o lado */
+@media (max-width:700px){.board{grid-auto-columns:85vw}.board-wrap{scroll-snap-type:x mandatory}.board .col{scroll-snap-align:start}}

@@ -111,7 +111,8 @@ function desenharLista() {
 }
 function itemLista(c) {
   const k = c.cliente || {}; const nome = k.nome || fmtTel(k.whatsapp) || 'Sem nome';
-  const prev = (c.ultima_msg_direcao === 'out' ? 'Você: ' : '') + (c.ultima_msg_texto || '');
+  const quemOut = !c.responsavel_id || c.responsavel_id === S.me.id ? 'Você' : (nomePessoa(c.responsavel_id).split(' ')[0] || 'Loja');
+  const prev = (c.ultima_msg_direcao === 'out' ? quemOut + ': ' : '') + (c.ultima_msg_texto || '');
   const resp = lider() && c.responsavel_id && c.responsavel_id !== S.me.id ? ` · ${esc(nomePessoa(c.responsavel_id))}` : '';
   return `<a class="ci st-${c.status}" href="#/chat/${c.id}" data-conv="${c.id}" ${C.sel === c.id ? 'aria-current="true"' : ''}>
     ${avatar(nome, null)}
@@ -169,6 +170,7 @@ async function abrirConversa(id) {
   box.innerHTML = `<header class="cv-h" id="cvH"></header><div id="cvAvisos"></div><div class="cv-busca" id="cvBusca" hidden></div>
     <div class="cv-msgs" id="cvMsgs" aria-live="polite"><div class="evt">Carregando mensagens…</div></div>
     <div class="cv-comp" id="cvComp"></div>`;
+  grudarNoFim($('#cvMsgs'));
   desenharCabecalho(); desenharComposer();
   await recarregarMsgs();
   const c = conv(id); if (c?.nao_lidas > 0) marcarLida(c);
@@ -223,6 +225,7 @@ function desenharCabecalho() {
   // avisos
   const av = [];
   if (!c.responsavel_id) av.push(`<div class="cv-aviso fila">Esta conversa está ${c.area_id ? 'na fila da área <b>' + esc(S.areas.find((a) => a.id === c.area_id)?.nome || '') + '</b>' : 'na fila, sem responsável'}.${atende() ? ' Assuma para atender, ou responda direto que ela fica com você.' : ''}</div>`);
+  if (lider() && c.responsavel_id && c.responsavel_id !== S.me.id) av.push(`<div class="cv-aviso olho"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><span>Você está acompanhando o atendimento de <b>${esc(nomePessoa(c.responsavel_id))}</b>. Se escrever aqui, a mensagem vai para o cliente em seu nome.</span></div>`);
   if (!S.waConta) av.push('<div class="cv-aviso">O WhatsApp ainda não está conectado. As mensagens que você enviar ficam guardadas só aqui no CRM.</div>');
   else if (!c.janela_ate || new Date(c.janela_ate) < new Date()) av.push('<div class="cv-aviso">Passaram mais de 24 horas desde a última mensagem do cliente. Pelas regras do WhatsApp, agora só dá para enviar um modelo aprovado. <button class="btn sm" id="cvModelo">Enviar modelo</button></div>');
   if (k.bloqueado) av.push('<div class="cv-aviso fila">Este contato está bloqueado. As mensagens dele não entram no CRM.</div>');
@@ -249,6 +252,20 @@ function bolha(m) {
     ${m.direcao === 'out' && m.status === 'erro' && m.tipo !== 'modelo' ? `<div class="small" style="color:var(--bad);margin-top:4px">${esc(m.erro || 'Não foi enviada')} <button type="button" class="btn sm" data-act="reenviar">Tentar de novo</button></div>` : ''}
     <div class="acoes">${m._tmp ? '' : `<button type="button" data-act="resp" title="Responder" aria-label="Responder">${icon('responder')}</button><button type="button" data-act="fav" title="${fav ? 'Tirar dos favoritos' : 'Favoritar'}" aria-label="Favoritar">${icon('estrela')}</button>`}</div></div>`;
 }
+// Enquanto a pessoa está no fim da conversa, ela continua no fim mesmo que a área mude de tamanho
+// (painel de detalhes abrindo, foto terminando de carregar, teclado do celular).
+let obsFim = null;
+function grudarNoFim(box) {
+  if (!box) return;
+  box.dataset.fim = '1';
+  box.addEventListener('scroll', () => { box.dataset.fim = box.scrollHeight - box.scrollTop - box.clientHeight < 60 ? '1' : ''; }, { passive: true });
+  obsFim?.disconnect();
+  if (window.ResizeObserver) {
+    obsFim = new ResizeObserver(() => { if (box.dataset.fim) box.scrollTop = box.scrollHeight; });
+    obsFim.observe(box);
+  }
+  box.addEventListener('load', () => { if (box.dataset.fim) box.scrollTop = box.scrollHeight; }, true);
+}
 function desenharMensagens(rolar) {
   const box = $('#cvMsgs'); if (!box) return;
   const perto = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
@@ -265,7 +282,7 @@ function desenharMensagens(rolar) {
   }
   box.innerHTML = out.join('') || '<div class="evt">Nenhuma mensagem ainda. Escreva abaixo para começar.</div>';
   resolverMidias(box);
-  if (rolar || perto) box.scrollTop = box.scrollHeight;
+  if (rolar || perto) { box.scrollTop = box.scrollHeight; box.dataset.fim = '1'; }
   const ant = $('#cvAntigas'); if (ant) ant.onclick = async () => { ant.disabled = true; await recarregarMsgs(true); $('#cvMsgs').scrollTop = 0; };
   box.onclick = cliqueMensagem;
 }
@@ -298,6 +315,13 @@ async function cliqueMensagem(e) {
 function desenharComposer() {
   const box = $('#cvComp');
   box.innerHTML = `<div id="cvResp"></div><div class="sug" id="cvSug" hidden role="listbox" aria-label="Respostas rápidas"></div>
+    <div class="cv-atalhos" role="toolbar" aria-label="Atalhos de venda">
+      <button type="button" data-at="produto">${icon('caixa')}Produto</button>
+      <button type="button" data-at="orcamento">${icon('doc')}Orçamento</button>
+      <button type="button" data-at="pedido">${icon('pedidos')}Pedido</button>
+      <button type="button" data-at="negocio">${icon('funil')}Funil</button>
+      <button type="button" data-at="lembrete">${icon('lembretes')}Lembrete</button>
+    </div>
     <div class="linha" id="cvLinha">
       <button class="icon-btn" id="cvAnexo" title="Enviar arquivo do computador" aria-label="Enviar arquivo">${icon('clipe')}</button>
       <button class="icon-btn" id="cvGaleria" title="Enviar da galeria" aria-label="Enviar da galeria">${icon('pasta')}</button>
@@ -319,6 +343,7 @@ function desenharComposer() {
   $('#cvEmoji').onclick = (e) => escolherEmoji(e.currentTarget, (em) => inserirNoCursor(ta, em));
   $('#cvMic').onclick = gravar;
   $('#cvProd').onclick = enviarProduto;
+  box.querySelector('.cv-atalhos').onclick = (e) => { const b = e.target.closest('[data-at]'); if (b) atalhoVenda(b.dataset.at); };
   $('#cvAgendar').onclick = () => agendar();
   $('#cvNota').onclick = () => { C.modoNota = !C.modoNota; desenharComposer(); $('#cvTxt').focus(); };
   if (C.modoNota) { ta.placeholder = 'Nota interna: só a equipe vê. Enter para salvar'; }
@@ -338,7 +363,11 @@ let sugIdx = 0, sugLista = [];
 function sugestoes() {
   const ta = $('#cvTxt'), box = $('#cvSug');
   const antes = ta.value.slice(0, ta.selectionStart); const mt = /(^|\s)(\/\S*)$/.exec(antes);
-  if (!mt || !S.rapidas.length) { box.hidden = true; sugLista = []; return; }
+  if (mt && !S.rapidas.length) {
+    sugLista = []; box.innerHTML = '<div class="small muted" style="padding:8px 10px">Você ainda não tem mensagens rápidas. Crie as suas em <a href="#/rapidas">Mensagens rápidas</a> (ex.: /troca, /entrega, /endereco).</div>';
+    box.hidden = false; return;
+  }
+  if (!mt) { box.hidden = true; sugLista = []; return; }
   const t = mt[2].toLowerCase();
   sugLista = S.rapidas.filter((r) => r.atalho.toLowerCase().startsWith(t) || norm(r.conteudo).includes(norm(t.slice(1)))).slice(0, 8);
   if (!sugLista.length) { box.hidden = true; return; }
@@ -366,7 +395,13 @@ function msgTemporaria(dados) {
   const m = { id: 'tmp-' + uid(), _tmp: true, conversa_id: C.sel, direcao: 'out', status: 'pendente', autor_id: S.me.id, criado_em: new Date().toISOString(), tipo: 'texto', ...dados };
   C.msgs.push(m); desenharMensagens(true); return m;
 }
+const confirmouAcompanhar = new Set();
 async function enviar(dados) {
+  const c0 = conv(C.sel);
+  if (c0 && lider() && c0.responsavel_id && c0.responsavel_id !== S.me.id && !confirmouAcompanhar.has(c0.id)) {
+    if (!(await confirmar('Responder no lugar de ' + nomePessoa(c0.responsavel_id) + '?', 'Esta conversa está com ' + nomePessoa(c0.responsavel_id) + '. A mensagem vai para o cliente em seu nome. Se quiser só acompanhar, cancele.', 'Enviar mesmo assim'))) throw new Error('Envio cancelado.');
+    confirmouAcompanhar.add(c0.id);
+  }
   const id = C.sel; const tmp = msgTemporaria(dados);
   try {
     const r = await api('enviar', { conversa_id: id, ...dados });
@@ -602,8 +637,9 @@ async function abrirDetalhes() {
     <div class="sec"><span class="lbl">Mídia, links e documentos <button class="btn sm ghost" id="dtMidia">Ver</button></span><span class="small muted" id="dtMidiaN"></span></div>
     <div class="sec"><span class="lbl">Última interação</span><span class="small">${k.ultima_interacao ? fmtDataHora(k.ultima_interacao) : '—'}</span></div>
     <div class="sec"><span class="lbl">Anotações <button class="btn sm ghost" id="dtObs">Editar</button></span><div class="small" style="white-space:pre-wrap">${k.obs ? esc(k.obs) : '<span class="muted">Nenhuma anotação ainda.</span>'}</div></div>
-    <div class="sec"><span class="lbl">Pedidos</span><div id="dtPed" class="small muted">Carregando…</div></div>
-    <div class="sec"><span class="lbl">Lembretes</span><div id="dtLem" class="small muted">Carregando…</div></div>`;
+    <div class="sec"><span class="lbl">Pedidos <button class="btn sm ghost" data-at="pedido">+ Novo</button></span><div id="dtPed" class="small muted">Carregando…</div></div>
+    <div class="sec"><span class="lbl">Lembretes <button class="btn sm ghost" data-at="lembrete">+ Novo</button></span><div id="dtLem" class="small muted">Carregando…</div></div>`;
+  d.querySelectorAll('[data-at]').forEach((b) => { b.onclick = () => atalhoVenda(b.dataset.at); });
   $('#dtX').onclick = () => { C.det = false; fecharDetalhes(); desenharCabecalho(); };
   $('#dtEd').onclick = () => formContato(k, (r) => { if (r) { Object.assign(k, r); desenharLista(); desenharCabecalho(); abrirDetalhes(); } else { irPara('#/chat'); carregarLista(); } });
   $('#dtEtq').onclick = () => gerenciarEtiquetas(c.cliente_id, k.nome, (l) => { C.etq.set(c.cliente_id, l); desenharLista(); abrirDetalhes(); });
@@ -640,6 +676,20 @@ function novaConversa() {
 }
 
 /* ---------- produtos, agendamento ---------- */
+// Atalhos de venda: tudo já vem com o cliente desta conversa
+async function atalhoVenda(v) {
+  const c = conv(C.sel); if (!c) return;
+  const k = c.cliente || {};
+  const ctx = { cliente_id: c.cliente_id, conversa_id: c.id, responsavel_id: c.responsavel_id || undefined };
+  const depois = () => { if (C.det) abrirDetalhes(); };
+  try {
+    if (v === 'produto') return enviarProduto();
+    if (v === 'orcamento') return (await import('./orcamentos.js')).formOrcamento(null, () => { recarregarMsgs(); depois(); }, ctx);
+    if (v === 'pedido') return (await import('./pedidos.js')).formPedido(null, depois, ctx);
+    if (v === 'negocio') return (await import('./funil.js')).novoNegocio({ ...ctx, nomeCliente: k.nome }, depois);
+    if (v === 'lembrete') return formLembrete(null, depois, { ...ctx, nomeCliente: k.nome });
+  } catch (e) { falhou(e); }
+}
 async function enviarProduto() {
   const { escolherProduto } = await import('./produtos.js');
   escolherProduto('Enviar produto', async (p) => {
@@ -647,7 +697,10 @@ async function enviarProduto() {
     const texto = `*${p.nome}*\n${brl(p.preco)}${p.descricao ? '\n' + p.descricao : ''}`;
     try {
       if (p.foto_path) await enviar({ tipo: 'imagem', texto, midia_path: p.foto_path, midia_mime: p.foto_mime || 'image/jpeg', midia_nome: p.nome });
-      else await enviar({ tipo: 'texto', texto });
+      else {
+        if (!(await confirmar('Este produto não tem foto', 'O cliente vai receber só o nome e o preço. Peça para o gerente colocar a foto na tela Produtos. Enviar assim mesmo?', 'Enviar sem foto'))) return;
+        await enviar({ tipo: 'texto', texto });
+      }
     } catch (e) {}
   });
 }

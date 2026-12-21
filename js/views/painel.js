@@ -57,6 +57,9 @@ async function atualizar(silencioso) {
       buscarTudo('negocios', (x) => { x = x.eq('empresa_id', S.empresaId); return pessoa ? x.eq('responsavel_id', pessoa) : x; }, 'id,etapa,valor,fechado_em,responsavel_id'),
       dadosDoMes(pessoa),
     ]);
+    // "Em atendimento" = toda conversa com alguém responsável que não foi encerrada
+    // (o banco só contava as marcadas como "ativo", e quase nenhuma fica assim)
+    m.em_atendimento = (m.em_atendimento || 0) + (m.aguardando_resposta || 0) + (m.aguardando_cliente || 0);
     ultimo = { m, negs, mesDados };
     corpo.innerHTML = desenhar(m, negs, pessoa) ;
     corpo.insertAdjacentHTML('afterbegin', blocoMeta(mesDados, pessoa, m));
@@ -81,7 +84,7 @@ function desenhar(m, negs, pessoa) {
     <div><h3>${eu ? 'Sua operação' : 'Operação de ' + esc(quem)}</h3><p class="small muted" style="margin:0">${periodo}. Os pedidos contam quando são criados.</p></div>
     <div class="kgrid">
       ${k('Pedidos no período', num(m.pedidos), brl(m.pedidos_valor) + ' em pedidos válidos', 'dest')}
-      ${k(eu ? 'Em atendimento com você' : 'Em atendimento', num(m.em_atendimento), 'Conversas marcadas como ativas', 'dest good')}
+      ${k(eu ? 'Em atendimento com você' : 'Em atendimento', num(m.em_atendimento), 'Conversas com responsável, ainda abertas', 'dest good')}
       ${k(eu ? 'Esperando sua resposta' : 'Esperando resposta', num(m.aguardando_resposta), 'Cliente falou por último', 'dest gold')}
       ${k(eu ? 'Encerradas por você' : 'Encerradas', num(m.encerradas_periodo), 'Atendimentos concluídos no período', 'dest info')}
     </div>

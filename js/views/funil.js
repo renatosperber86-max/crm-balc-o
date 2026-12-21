@@ -51,7 +51,12 @@ async function mover(e) {
   try { await q(S.sb.from('negocios').update({ etapa: et, fechado_em }).eq('id', n.id)); Object.assign(n, { etapa: et, fechado_em }); toast('Movido para ' + ETAPAS.find((x) => x.id === et).nome); desenhar(); }
   catch (er) { falhou(er); desenhar(); }
 }
-function form(n, vals) {
+// Novo negócio já ligado a um cliente (usado pelo chat)
+export function novoNegocio(ctx = {}, onSalvo) {
+  if (ctx.cliente_id) nomes.set(ctx.cliente_id, ctx.nomeCliente || 'Contato');
+  form(null, { cliente_id: ctx.cliente_id || null, responsavel_id: ctx.responsavel_id || responsavelPadrao() }, onSalvo);
+}
+function form(n, vals, onSalvo) {
   const o = { ...(n || { etapa: 'novo', responsavel_id: responsavelPadrao(), cliente_id: null }), ...(vals || {}) };
   const id = n?.id;
   const f = abrir(`<h3>${id ? 'Editar negócio' : 'Novo negócio'}</h3>
@@ -67,11 +72,11 @@ function form(n, vals) {
     dados.fechado_em = FECHADAS.includes(d.etapa) ? (FECHADAS.includes(n?.etapa) && n?.fechado_em ? n.fechado_em : hoje()) : null;
     if (!id) dados.empresa_id = S.empresaId;
     if (id) await q(S.sb.from('negocios').update(dados).eq('id', id)); else await q(S.sb.from('negocios').insert(dados));
-    toast(id ? 'Negócio salvo' : 'Negócio criado'); carregar();
+    toast(id ? 'Negócio salvo' : 'Negócio criado'); if (el?.isConnected) carregar(); onSalvo?.();
   },
   async () => { await q(S.sb.from('negocios').delete().eq('id', id)); toast('Negócio excluído'); carregar(); });
   f.querySelector('#ngCli').onclick = () => {
     const v = Object.fromEntries(new FormData(f).entries());
-    escolherContato('Cliente do negócio', (c) => { nomes.set(c.id, c.nome); form(n, { ...v, cliente_id: c.id }); });
+    escolherContato('Cliente do negócio', (c) => { nomes.set(c.id, c.nome); form(n, { ...v, cliente_id: c.id }, onSalvo); });
   };
 }
