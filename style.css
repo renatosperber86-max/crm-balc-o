@@ -472,3 +472,5 @@ dialog::backdrop{background:rgba(5,15,13,.5)}
 .cv-aviso.pend span{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .panel.pend .pend-i{text-decoration:none;color:inherit}
 .panel.pend .pend-i.grave .t::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--bad);margin-right:8px;vertical-align:middle}
+/* funil no computador: as 6 etapas cabem na tela sem esconder "Fechado" e "Perdido" */
+@media (min-width:1100px){.board{grid-auto-columns:minmax(165px,1fr)}}
