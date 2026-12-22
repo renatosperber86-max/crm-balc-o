@@ -2,7 +2,7 @@
 // Na Meta, cadastre: URL de retorno = https://SEU-SITE/api/whatsapp
 //                    Token de verificação = o mesmo valor de WHATSAPP_VERIFY_TOKEN na Vercel
 import crypto from 'node:crypto';
-import { admin, configurado, graph, receberMensagem } from './_comum.js';
+import { admin, configurado, graph, receberMensagem, tirarDosDisparos, traduzErroMeta } from './_comum.js';
 
 const VERIFY = String(process.env.WHATSAPP_VERIFY_TOKEN || '').trim();
 const APP_SECRET = String(process.env.WHATSAPP_APP_SECRET || '').trim();
@@ -81,9 +81,14 @@ async function processar(sb, conta, token, msg, nome) {
 
 async function statusMsg(sb, s) {
   const novo = ST[s.status]; if (!novo || !s.id) return;
-  const { data: m } = await sb.from('mensagens').select('id,status').eq('wa_id', s.id).maybeSingle();
+  const { data: m } = await sb.from('mensagens').select('id,status,conversa_id').eq('wa_id', s.id).maybeSingle();
   if (!m) return;
   if (novo !== 'erro' && (ORDEM[m.status] || 0) >= ORDEM[novo]) return;
   const err = s.errors?.[0];
-  await sb.from('mensagens').update({ status: novo, ...(novo === 'erro' ? { erro: (err?.error_data?.details || err?.message || err?.title || 'Falha na entrega').slice(0, 500) } : {}) }).eq('id', m.id);
+  await sb.from('mensagens').update({ status: novo, ...(novo === 'erro' ? { erro: String(traduzErroMeta(err?.code, err?.error_data?.details || err?.message || err?.title || 'Falha na entrega')).slice(0, 500) } : {}) }).eq('id', m.id);
+  // o cliente desligou as promoções desta loja dentro do próprio WhatsApp
+  if (novo === 'erro' && err?.code === 131050) {
+    const { data: c } = await sb.from('conversas').select('cliente_id').eq('id', m.conversa_id).maybeSingle();
+    if (c) await tirarDosDisparos(sb, c.cliente_id);
+  }
 }

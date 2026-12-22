@@ -14,6 +14,7 @@ export const TELAS = [
   { id: 'contatos', nome: 'Contatos', grupo: 'atendimento', ic: 'contatos', dica: 'A base de clientes. Busque por nome ou telefone, filtre por etiqueta e abra a conversa com um clique.' },
   { id: 'lembretes', nome: 'Lembretes', grupo: 'atendimento', ic: 'lembretes', dica: 'Seus retornos e compromissos num calendário. O sistema avisa na hora marcada.' },
   { id: 'rapidas', nome: 'Mensagens rápidas', grupo: 'atendimento', ic: 'rapidas', dica: 'Atalhos como /oi que viram respostas prontas no chat. Digite / na conversa para usar.' },
+  { id: 'disparos', nome: 'Disparos', grupo: 'atendimento', ic: 'disparos', quem: lider, dica: 'Mande uma mensagem para vários clientes de uma vez, por etiqueta, vendo o custo antes de enviar.' },
   { id: 'pedidos', nome: 'Pedidos', grupo: 'vendas', ic: 'pedidos', dica: 'Os pedidos de venda com status e pagamento. Filtre por data, status e etiqueta.' },
   { id: 'orcamentos', nome: 'Orçamentos', grupo: 'vendas', ic: 'doc', dica: 'Monte orçamentos com os produtos, envie o PDF para o cliente e transforme em pedido quando ele aprovar.' },
   { id: 'produtos', nome: 'Produtos', grupo: 'vendas', ic: 'caixa', dica: 'O catálogo com foto e preço, para enviar no chat com um clique.' },
@@ -350,6 +351,7 @@ export function abrirLink(link) {
   else if (tipo === 'chamado') irPara('#/suporte/' + id);
   else if (tipo === 'ideia') irPara('#/ideias/' + id);
   else if (tipo === 'lembrete') irPara('#/lembretes');
+  else if (tipo === 'disparo') irPara('#/disparos/' + id);
 }
 $('#btnNotif').addEventListener('click', async (e) => {
   const btn = e.currentTarget;

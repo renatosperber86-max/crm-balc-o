@@ -78,7 +78,7 @@ function tabela() {
   box.innerHTML = `<div class="table-wrap"><table><thead><tr>${sel ? `<th style="width:36px"><input type="checkbox" id="ctTodos" aria-label="Selecionar todos desta página" ${pg.length && pg.every((c) => selec.has(c.id)) ? 'checked' : ''}></th>` : ''}<th>Nome</th><th>Telefone</th><th>Etiquetas</th><th>Atendimento</th><th>Responsável</th><th>Última interação</th><th class="r">Ações</th></tr></thead><tbody>
     ${pg.length ? pg.map((c) => { const cv = dados.conv.get(c.id); return `<tr>
       ${sel ? `<td><input type="checkbox" data-sel="${c.id}" ${selec.has(c.id) ? 'checked' : ''} aria-label="Selecionar ${esc(c.nome)}"></td>` : ''}
-      <td><b>${esc(c.nome)}</b>${c.bloqueado ? ' <span class="chip bad">Bloqueado</span>' : ''}${c.empresa_cliente ? `<div class="s">${esc(c.empresa_cliente)}</div>` : ''}</td>
+      <td><b>${esc(c.nome)}</b>${c.bloqueado ? ' <span class="chip bad">Bloqueado</span>' : ''}${c.nao_disparo ? ' <span class="chip mute" title="Pediu para não receber mensagens em massa">Fora dos disparos</span>' : ''}${c.empresa_cliente ? `<div class="s">${esc(c.empresa_cliente)}</div>` : ''}</td>
       <td>${esc(fmtTel(c.whatsapp || c.telefone))}${c.email ? `<div class="s">${esc(c.email)}</div>` : ''}</td>
       <td><div class="etqs">${chipsEtiquetas(dados.etq.get(c.id), 3) || '<span class="s">—</span>'}</div></td>
       <td>${cv ? `<span class="chip ${cv.status === 'fila' ? 'rust' : cv.status === 'aguardando_atendente' ? 'gold' : cv.status === 'aguardando_cliente' ? 'info' : cv.status === 'ativo' ? 'good' : 'mute'}">${STATUS[cv.status].nome}</span>` : '<span class="s">Sem conversa</span>'}</td>
@@ -125,6 +125,7 @@ async function clique(e) {
     ['editar', 'Editar contato', 'editar'], ['etq', 'Etiquetas', 'etiquetas'], ['hist', 'Histórico', 'hist'],
     ['lembrete', 'Criar lembrete', 'lembretes'], ['pedido', 'Novo pedido', 'pedidos'],
     cv ? ['transferir', 'Transferir atendimento', 'equipe'] : null,
+    'nao_disparo' in c ? ['disp', c.nao_disparo ? 'Voltar a receber disparos' : 'Não enviar disparos', 'disparos'] : null,
     ['bloq', c.bloqueado ? 'Desbloquear' : 'Bloquear', 'x'],
   ], async (v) => {
     try {
@@ -137,6 +138,10 @@ async function clique(e) {
         const ops = S.pessoas.filter((p) => p.ativo && ['gerente', 'funcionario'].includes(p.papel) && p.id !== cv.responsavel_id);
         escolherPessoa('Transferir atendimento', 'Quem vai cuidar deste contato a partir de agora?', ops, async (para) => { await rpc('transferir_conversa', { p_conversa: cv.id, p_para: para }); toast('Atendimento transferido'); carregar(); },
           { titulo: 'Devolver para aguardando atendimento', texto: 'Deixa o contato na fila, sem responsável.' });
+      }
+      if (v === 'disp') {
+        if (c.nao_disparo && !(await confirmar('Voltar a enviar disparos?', `Só faça isso se ${c.nome} pediu para receber de novo.`, 'Voltar a enviar'))) return;
+        await q(S.sb.from('clientes').update({ nao_disparo: !c.nao_disparo }).eq('id', c.id)); c.nao_disparo = !c.nao_disparo; tabela(); toast(c.nao_disparo ? 'Contato fora dos disparos' : 'Contato volta a receber disparos');
       }
       if (v === 'bloq') { await q(S.sb.from('clientes').update({ bloqueado: !c.bloqueado }).eq('id', c.id)); c.bloqueado = !c.bloqueado; tabela(); toast(c.bloqueado ? 'Contato bloqueado' : 'Contato desbloqueado'); }
     } catch (er) { falhou(er); }
