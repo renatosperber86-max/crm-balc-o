@@ -87,6 +87,7 @@ const IC = {
   equipe: '<circle cx="9" cy="8" r="3"/><path d="M3 20a6 6 0 0 1 12 0M16 4a3 3 0 0 1 0 6M21 20a6 6 0 0 0-4-5.6"/>',
   contatos: '<rect x="4" y="3" width="16" height="18" rx="2"/><circle cx="12" cy="10" r="3"/><path d="M8 17a4 4 0 0 1 8 0"/>',
   lembretes: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+  disparos: '<path d="M4 10v4h3l8 4V6l-8 4zM18.5 9a4 4 0 0 1 0 6M7 14l1.5 6h2.5l-1.2-5"/>',
   rapidas: '<path d="M13 3 4 14h7l-1 7 9-11h-7z"/>',
   pedidos: '<path d="M6 7h12l-1 13H7zM9 7a3 3 0 0 1 6 0"/>',
   funil: '<path d="M3 4h18l-7 9v6l-4 2v-8z"/>',

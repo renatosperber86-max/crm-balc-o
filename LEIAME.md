@@ -18,6 +18,7 @@ Essas regras ficam gravadas no próprio banco de dados. Mesmo que alguém tente 
 - **Chat da equipe**: conversas internas, diretas ou em grupo, com arquivos e mensagens favoritas.
 - **Contatos**: base de clientes com filtros, etiquetas, histórico, importação e exportação de planilha.
 - **Lembretes**: calendário com a agenda do dia. O sistema avisa na hora marcada.
+- **Disparos** (gerente e administrador): uma mensagem para vários clientes de uma vez, escolhidos por etiqueta. Mostra o custo estimado antes de enviar, envia aos poucos, dá para agendar, pausar e cancelar, e mostra quantos receberam, leram e responderam. O cliente que responde **SAIR** sai da lista sozinho. Precisa do arquivo `supabase/disparos.sql` (rode no SQL Editor depois do `schema.sql`).
 - **Mensagens rápidas**: atalhos pessoais, como `/oi`, que viram respostas prontas no chat.
 - **Pedidos**: número automático, status, forma e situação do pagamento, filtros e exportação.
 - **Funil de vendas**: negócios por etapa.

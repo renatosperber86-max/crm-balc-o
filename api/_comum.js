@@ -53,7 +53,8 @@ export const extDe = (mime, nome) => (nome && /\.[a-z0-9]{1,5}$/i.test(nome) ? n
 const TIPO_WA = { imagem: 'image', video: 'video', audio: 'audio', documento: 'document' };
 
 /* Manda uma mensagem para o cliente (pelo WhatsApp, se estiver conectado) e grava no CRM.
-   d = { tipo, texto, midia: {midia_path, midia_mime, midia_nome, midia_tamanho}, modelo, resposta_a, autor_id, automatica } */
+   d = { tipo, texto, midia: {midia_path, midia_mime, midia_nome, midia_tamanho}, modelo, resposta_a, autor_id, automatica }
+   d.sem_registro_erro (disparos): se o WhatsApp recusar, não grava a mensagem na conversa e devolve { erro, codigo } */
 export async function enviarSaida(sb, conv, cli, d) {
   const tipo = d.tipo || 'texto'; const texto = String(d.texto || '').slice(0, 4096); const midia = d.midia || {};
   let respostaWa = null;
@@ -62,7 +63,7 @@ export async function enviarSaida(sb, conv, cli, d) {
     if (data?.conversa_id === conv.id) respostaWa = data.wa_id; else d.resposta_a = null;
   }
   const { data: conta } = await sb.from('whatsapp_contas').select('*').eq('empresa_id', conv.empresa_id).maybeSingle();
-  let status = 'nao_enviada', wa_id = null, erro = null, aviso = null;
+  let status = 'nao_enviada', wa_id = null, erro = null, aviso = null, codigo = null;
   if (conta?.ativo) {
     const { data: tk } = await sb.from('whatsapp_tokens').select('access_token').eq('empresa_id', conv.empresa_id).maybeSingle();
     try {
@@ -96,10 +97,11 @@ export async function enviarSaida(sb, conv, cli, d) {
       wa_id = r.messages?.[0]?.id || null; status = 'enviada';
     } catch (e) {
       const m = String(e.message || e);
-      status = 'erro'; erro = (/fetch failed|ECONN|ETIMEDOUT|network/i.test(m) ? 'Não foi possível falar com o WhatsApp agora. Tente de novo em instantes.' : m).slice(0, 500);
+      status = 'erro'; codigo = e.code || null; erro = (/fetch failed|ECONN|ETIMEDOUT|network/i.test(m) ? 'Não foi possível falar com o WhatsApp agora. Tente de novo em instantes.' : m).slice(0, 500);
       aviso = 'Não foi enviada: ' + erro;
     }
   }
+  if (erro && d.sem_registro_erro) return { mensagem: null, erro, codigo };
   const { data: mensagem, error } = await sb.from('mensagens').insert({
     empresa_id: conv.empresa_id, conversa_id: conv.id, direcao: 'out', tipo, texto, autor_id: d.autor_id || null,
     status, wa_id, erro, resposta_a: d.resposta_a || null, automatica: !!d.automatica, ...midia,
@@ -119,8 +121,26 @@ export function dentroDoHorario(horario, agora = agoraLocal()) {
   return agora.hm >= (d.abre || '00:00') && agora.hm < (d.fecha || '23:59');
 }
 
+// Cliente pediu para não receber mais disparos? Só vale a mensagem inteira, para não confundir com conversa normal.
+const PEDIDOS_SAIR = ['sair', 'parar', 'stop', 'descadastrar', 'sair da lista', 'parar promocoes', 'parar de receber', 'nao quero receber', 'nao quero mais receber', 'nao receber mais', 'stop promotions'];
+export const pediuParaSair = (t) => PEDIDOS_SAIR.includes(String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim());
+
+// Tira o cliente dos disparos. Devolve false se a parte de disparos ainda não foi instalada no banco.
+export async function tirarDosDisparos(sb, clienteId) {
+  const { error } = await sb.from('clientes').update({ nao_disparo: true }).eq('id', clienteId);
+  return !error;
+}
+async function sairDaLista(sb, conv, cli, estavaEncerrada) {
+  if (!(await tirarDosDisparos(sb, cli.id))) return false;
+  await sb.from('conversa_eventos').insert({ empresa_id: conv.empresa_id, conversa_id: conv.id, tipo: 'status', texto: 'Cliente pediu para não receber mais disparos' });
+  await enviarSaida(sb, conv, cli, { texto: 'Pronto! Você não vai mais receber nossas promoções. Se precisar de algo, é só chamar aqui.', automatica: true });
+  // não havia atendimento aberto: não deixa uma pendência para a equipe responder
+  if (estavaEncerrada) await sb.from('conversas').update({ status: 'encerrada', encerrada_em: new Date().toISOString(), aguardando_desde: null, nao_lidas: 0 }).eq('id', conv.id);
+  return true;
+}
+
 // Depois que chega mensagem de cliente: agradece a nota da pesquisa ou responde fora do horário
-async function aposReceber(sb, empresaId, convId, eraResposta) {
+async function aposReceber(sb, empresaId, convId, eraResposta, texto, estavaEncerrada) {
   const { data: emp } = await sb.from('empresas').select('config').eq('id', empresaId).single();
   const cfg = emp?.config || {};
   const { data: conv } = await sb.from('conversas').select('*').eq('id', convId).single();
@@ -129,6 +149,7 @@ async function aposReceber(sb, empresaId, convId, eraResposta) {
     if (cfg.pesquisa_agradecimento) await enviarSaida(sb, conv, cli, { texto: cfg.pesquisa_agradecimento, automatica: true });
     return;
   }
+  if (pediuParaSair(texto) && await sairDaLista(sb, conv, cli, estavaEncerrada)) return;
   if (cfg.horario_ativo && cfg.msg_fora_horario && !dentroDoHorario(cfg.horario)) {
     if (!conv.auto_resposta_em || Date.now() - new Date(conv.auto_resposta_em) > 12 * 3600e3) {
       await sb.from('conversas').update({ auto_resposta_em: new Date().toISOString() }).eq('id', conv.id);
@@ -153,7 +174,7 @@ export async function receberMensagem(sb, empresaId, m) {
     } else cli = ins.data;
   }
   if (cli.bloqueado) return { ignorada: 'bloqueado' };
-  let { data: conv } = await sb.from('conversas').select('id,pesquisa_pendente,pesquisa_em').eq('cliente_id', cli.id).maybeSingle();
+  let { data: conv } = await sb.from('conversas').select('id,status,pesquisa_pendente,pesquisa_em').eq('cliente_id', cli.id).maybeSingle();
   if (!conv) {
     const ins = await sb.from('conversas').insert({ empresa_id: empresaId, cliente_id: cli.id, responsavel_id: cli.responsavel_id || null, status: cli.responsavel_id ? 'aguardando_atendente' : 'fila' }).select('id').single();
     if (ins.error) { const again = await sb.from('conversas').select('id').eq('cliente_id', cli.id).maybeSingle(); if (!again.data) throw ins.error; conv = again.data; }
@@ -185,7 +206,7 @@ export async function receberMensagem(sb, empresaId, m) {
     if (/duplicate key/i.test(ins.error.message)) return { duplicada: true };
     throw ins.error;
   }
-  try { await aposReceber(sb, empresaId, conv.id, eraResposta); } catch (e) { console.error('automação ao receber', e); }
+  try { await aposReceber(sb, empresaId, conv.id, eraResposta, linha.tipo === 'texto' ? linha.texto : '', conv.status === 'encerrada'); } catch (e) { console.error('automação ao receber', e); }
   return { mensagem: ins.data, conversa_id: conv.id, cliente_id: cli.id };
 }
 
@@ -211,6 +232,12 @@ export function traduzErroMeta(code, msg) {
     190: 'O token de acesso do WhatsApp expirou ou é inválido. Atualize em Configurações.',
     131031: 'A conta do WhatsApp está bloqueada ou restrita pela Meta.',
     130429: 'Muitas mensagens em pouco tempo. Espere um pouco e tente de novo.',
+    131049: 'O WhatsApp não entregou para não encher o cliente de promoções. Tente em outro dia.',
+    131050: 'O cliente bloqueou promoções desta loja no WhatsApp.',
+    131042: 'Problema no pagamento da conta do WhatsApp. Confira o cartão na Meta.',
+    131048: 'A Meta limitou o envio porque muitos clientes bloquearam ou denunciaram o número.',
+    132015: 'O modelo foi pausado pela Meta por baixa qualidade.',
+    132016: 'O modelo foi desativado pela Meta.',
     131056: 'Muitas mensagens para o mesmo número em pouco tempo. Espere um pouco.',
   };
   return m[code] || msg;
